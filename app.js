@@ -1,5 +1,5 @@
 import {
-  addProject, removeProject, confirmPick, toggleDone, returnToWheel,
+  addProject, removeProject, confirmPick, toggleDone, returnToWheel, renameItem, MAX_NAME_LENGTH,
   WORKSPACE_KEY, loadWorkspace, saveWorkspace, activeSection, selectSection, updateSection,
   addSection, renameSection, removeSection, isEmptySection, isBlankWorkspace,
   exportWorkspace, exportFileName, parseAnyBackup, mergeBackup, mergeWorkspace,
@@ -58,6 +58,11 @@ let mode = (() => { try { return storage?.getItem(MODE_KEY) === 'swipe' ? 'swipe
 let deck = [];
 let cardId = null;
 let flying = false;
+// The name being edited in a list: { id, value, error }, or null.
+let editing = null;
+let rendering = false;
+let pointerDown = false;
+let renderPending = false;
 
 function rand() {
   const a = new Uint32Array(1);
@@ -74,6 +79,13 @@ function commit(next, message) {
 
 // Change the workspace (sections, which one is active, or their contents).
 function commitWs(next, message) {
+  store(next);
+  render();
+  if (message) el.announce.textContent = message;
+}
+
+// Save a new workspace without redrawing (commitWs does both).
+function store(next) {
   ws = next;
   state = activeSection(ws);
   const saved = saveWorkspace(storage, ws);
@@ -81,16 +93,24 @@ function commitWs(next, message) {
     ? 'Saved in this browser.'
     : 'This browser blocks saving, so changes last only until you close the tab.';
   el.saveNote.classList.toggle('warn', !saved);
-  render();
-  if (message) el.announce.textContent = message;
 }
 
 // ---------- Rendering ----------
 
 function render() {
-  renderSections();
-  renderWheelList();
-  renderPile();
+  // Rebuilding the lists drops a focused name editor; put focus back after.
+  const editorFocused = document.activeElement?.classList.contains('edit-input');
+  rendering = true;
+  renderPending = false;
+  try {
+    if (editing && !findItem(editing.id)) editing = null;
+    renderSections();
+    renderWheelList();
+    renderPile();
+  } finally {
+    rendering = false;
+  }
+  if (editorFocused && editing) focusEditor();
   const n = state.wheel.length;
   el.spin.hidden = n === 0;
   // Not `disabled` while spinning: a disabled button drops keyboard focus.
@@ -109,6 +129,34 @@ function make(tag, props = {}, children = []) {
 }
 
 const working = (s) => s.pile.filter((p) => !p.done).length;
+const findItem = (id) => state.wheel.find((p) => p.id === id) ?? state.pile.find((p) => p.id === id);
+
+// The project's name, or a text field while it's being edited.
+function nameNode(p) {
+  if (editing?.id !== p.id) return make('span', { className: 'name', textContent: p.name });
+  const input = make('input', {
+    className: 'edit-input', value: editing.value, maxLength: MAX_NAME_LENGTH, autocomplete: 'off',
+  });
+  input.dataset.id = p.id;
+  input.setAttribute('aria-label', `Edit the name of ${p.name}`);
+  input.setAttribute('enterkeyhint', 'done');
+  input.setAttribute('aria-describedby', 'edit-hint edit-error');
+  if (editing.error) input.setAttribute('aria-invalid', 'true');
+  return make('span', { className: 'edit-field' }, [
+    input,
+    make('span', { className: 'edit-error', id: 'edit-error', textContent: editing.error }),
+    make('span', { className: 'edit-hint', id: 'edit-hint', textContent: 'Enter saves · Esc cancels' }),
+  ]);
+}
+
+function editButton(p, props) {
+  const btn = make('button', { type: 'button', ...props });
+  btn.dataset.action = 'edit';
+  btn.dataset.id = p.id;
+  btn.setAttribute('aria-label', `Edit the name of ${p.name}`);
+  btn.hidden = editing?.id === p.id;
+  return btn;
+}
 
 function renderSections() {
   const active = activeSection(ws);
@@ -152,9 +200,8 @@ function renderWheelList() {
     remove.dataset.action = 'remove';
     remove.dataset.id = p.id;
     remove.setAttribute('aria-label', `Remove ${p.name}`);
-    return make('li', { className: 'wheel-item' }, [
-      swatch, make('span', { className: 'name', textContent: p.name }), remove,
-    ]);
+    const edit = editButton(p, { className: 'edit', textContent: '✎', title: 'Edit name' });
+    return make('li', { className: 'wheel-item' }, [swatch, nameNode(p), edit, remove]);
   }));
 }
 
@@ -171,9 +218,10 @@ function renderPile() {
     box.setAttribute('aria-label', `Mark ${p.name} as done`);
     const toggle = make('label', { className: 'done-toggle' }, [box, make('span', { textContent: 'Done' })]);
 
+    const edit = editButton(p, { className: 'ticket-edit', textContent: 'Edit' });
     const body = make('div', { className: 'ticket-body' }, [
-      make('span', { className: 'name', textContent: p.name }),
-      make('span', { className: 'meta', textContent: `Picked ${dateFmt.format(p.pickedAt)}` }),
+      nameNode(p),
+      make('span', { className: 'meta' }, [`Picked ${dateFmt.format(p.pickedAt)}`, edit]),
     ]);
 
     const back = make('button', { type: 'button', className: 'back', textContent: 'Back to wheel' });
@@ -573,6 +621,115 @@ el.pileList.addEventListener('change', (e) => {
   el.pileList.querySelector(`[data-action="toggle"][data-id="${CSS.escape(id)}"]`)?.focus();
 });
 
+// ---------- Editing names ----------
+
+function focusEditor() {
+  const input = document.querySelector('.edit-input');
+  if (!input) return;
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+function focusEditButton(id) {
+  document.querySelector(`[data-action="edit"][data-id="${CSS.escape(id)}"]`)?.focus();
+}
+
+function startEdit(id) {
+  const item = findItem(id);
+  if (spinning || !item) return;
+  if (editing) finishEdit({ blur: true });
+  editing = { id, value: item.name, error: '' };
+  render();
+  document.querySelector('.edit-input')?.select();
+}
+
+const editErrorText = (error, typed) => (error === 'empty'
+  ? 'A project needs a name.'
+  : `“${typed.trim()}” is already on the wheel.`);
+
+// Save (or with cancel, drop) the edit. Stores the change but doesn't redraw;
+// the caller does. Returns false when the name is rejected and the field
+// should stay open. Leaving the field (blur) never keeps it open: a rejected
+// name then falls back to the old one.
+function finishEdit({ cancel = false, blur = false } = {}) {
+  const ed = editing;
+  if (!ed) return true;
+  const item = findItem(ed.id);
+  if (!item || cancel) {
+    editing = null;
+    return true;
+  }
+  const { state: next, error } = renameItem(state, ed.id, ed.value);
+  if (error && !blur) {
+    ed.error = editErrorText(error, ed.value);
+    el.announce.textContent = ed.error;
+    return false;
+  }
+  editing = null;
+  if (error) {
+    el.announce.textContent = `Not saved: ${editErrorText(error, ed.value)} Kept ${item.name}.`;
+  } else if (next !== state) {
+    store(updateSection(ws, ws.activeId, next));
+    el.announce.textContent = `${item.name} renamed to ${findItem(ed.id).name}.`;
+  }
+  return true;
+}
+
+for (const list of [el.wheelList, el.pileList]) {
+  list.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action="edit"]');
+    if (btn) startEdit(btn.dataset.id);
+  });
+  list.addEventListener('dblclick', (e) => {
+    const id = e.target.closest('li')?.querySelector('[data-action="edit"]')?.dataset.id;
+    if (e.target.closest('.name') && id) startEdit(id);
+  });
+  list.addEventListener('input', (e) => {
+    if (!editing || !e.target.classList.contains('edit-input')) return;
+    editing.value = e.target.value;
+    if (editing.error) {
+      editing.error = '';
+      e.target.removeAttribute('aria-invalid');
+      list.querySelector('.edit-error').textContent = '';
+    }
+  });
+  list.addEventListener('keydown', (e) => {
+    if (!editing || !e.target.classList.contains('edit-input')) return;
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    e.preventDefault();
+    const id = editing.id;
+    const done = finishEdit({ cancel: e.key === 'Escape' });
+    render();
+    if (done) focusEditButton(id);
+    else focusEditor();
+  });
+  list.addEventListener('focusout', (e) => {
+    if (rendering || !editing || !e.target.classList.contains('edit-input')) return;
+    finishEdit({ blur: true });
+    // Mid-click, redrawing now would swap out the button being clicked and
+    // lose the click; redraw once the pointer is up instead.
+    if (pointerDown) {
+      renderPending = true;
+      return;
+    }
+    const to = e.relatedTarget;
+    render();
+    // Tabbed onto a list button that the redraw replaced: focus its twin.
+    if (to && !to.isConnected && to.dataset.action) {
+      list.querySelector(`[data-action="${to.dataset.action}"][data-id="${CSS.escape(to.dataset.id)}"]`)?.focus();
+    }
+  });
+}
+
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+for (const type of ['pointerup', 'pointercancel']) {
+  document.addEventListener(type, () => {
+    pointerDown = false;
+    // After the click has run; skipped if the click already redrew.
+    setTimeout(() => { if (renderPending) render(); }, 0);
+  }, true);
+}
+
 el.pileList.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-action="back"]');
   if (!btn) return;
@@ -730,6 +887,7 @@ function resetView() {
   rotation = 0;
   deck = [];
   cardId = null;
+  editing = null;
   el.addError.textContent = '';
 }
 
