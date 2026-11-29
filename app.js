@@ -98,8 +98,10 @@ function store(next) {
 // ---------- Rendering ----------
 
 function render() {
-  // Rebuilding the lists drops a focused name editor; put focus back after.
-  const editorFocused = document.activeElement?.classList.contains('edit-input');
+  // Rebuilding the lists drops focus from whatever was focused in them; put
+  // it back on the editor, or on the rebuilt twin of a list button.
+  const focused = document.activeElement;
+  const editorFocused = focused?.classList.contains('edit-input');
   rendering = true;
   renderPending = false;
   try {
@@ -111,6 +113,11 @@ function render() {
     rendering = false;
   }
   if (editorFocused && editing) focusEditor();
+  else if (focused && !focused.isConnected && focused.dataset?.action) {
+    document.querySelector(
+      `[data-action="${focused.dataset.action}"][data-id="${CSS.escape(focused.dataset.id)}"]`,
+    )?.focus();
+  }
   const n = state.wheel.length;
   el.spin.hidden = n === 0;
   // Not `disabled` while spinning: a disabled button drops keyboard focus.
@@ -709,19 +716,19 @@ for (const list of [el.wheelList, el.pileList]) {
   list.addEventListener('focusout', (e) => {
     if (rendering || !editing || !e.target.classList.contains('edit-input')) return;
     finishEdit({ blur: true });
-    // Mid-click, redrawing now would swap out the button being clicked and
-    // lose the click; redraw once the pointer is up instead.
-    if (pointerDown) {
-      renderPending = true;
-      return;
-    }
-    const to = e.relatedTarget;
-    render();
-    // Tabbed onto a list button that the redraw replaced: focus its twin.
-    if (to && !to.isConnected && to.dataset.action) {
-      list.querySelector(`[data-action="${to.dataset.action}"][data-id="${CSS.escape(to.dataset.id)}"]`)?.focus();
-    }
+    // Never redraw here: rebuilding the list would swap out the button being
+    // clicked or tapped and the click would be lost. A mouse moves focus
+    // between pointerdown and pointerup, so wait for pointerup. A touch tap
+    // moves focus after pointerup, in the same task as its click, so wait for
+    // the next task. Either way a click that redraws itself clears
+    // renderPending. Tab-away focus is restored by render().
+    renderPending = true;
+    if (!pointerDown) setTimeout(flushRender, 0);
   });
+}
+
+function flushRender() {
+  if (renderPending) render();
 }
 
 document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
@@ -729,7 +736,7 @@ for (const type of ['pointerup', 'pointercancel']) {
   document.addEventListener(type, () => {
     pointerDown = false;
     // After the click has run; skipped if the click already redrew.
-    setTimeout(() => { if (renderPending) render(); }, 0);
+    setTimeout(flushRender, 0);
   }, true);
 }
 
