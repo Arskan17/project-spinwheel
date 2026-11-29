@@ -12,7 +12,7 @@ sources:
   - { id: request, resource: "owner request in session project-spinwheel-6, 2026-11-29", title: Owner request }
 ---
 
-Status `draft`: built on branch `ao/project-spinwheel-6/edit-items`, not
+Status `draft`: built on branch `ao/project-spinwheel-6/edit-items` (PR #8), not
 merged into `main` yet (2026-11-29).
 
 # What the owner asked for
