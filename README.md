@@ -23,6 +23,18 @@ done** tickets.
 If you used the app before sections existed, your projects and tickets are in
 a section called **My projects**.
 
+## Fix a typo
+
+Every project can be renamed where it is, on the wheel or as a ticket:
+
+- On the wheel, click **✎** next to the name (or double-click the name).
+- On a ticket, click **Edit** next to the pick date (or double-click the name).
+
+The name turns into a text box. **Enter** saves, **Esc** cancels, and
+clicking or tabbing away also saves. The same rules apply as when adding: at
+most 60 characters, not empty, and no two projects on a wheel with the same
+name. A ticket keeps its done tick and pick date.
+
 ## Spin or swipe
 
 The switch above the wheel picks how you choose:

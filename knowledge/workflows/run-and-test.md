@@ -29,7 +29,7 @@ the owner **can't open localhost**.[^claude-md]
 node --input-type=module -e "globalThis.print = console.log; await import('./tests.js')"
 ```
 
-Last line is `PASS <n>` or `FAIL <n>` (45 tests as of 2026-11-27). The
+Last line is `PASS <n>` or `FAIL <n>` (51 tests as of 2026-11-29). The
 harness is hand-rolled in `tests.js` (`test`, `assertEqual`, `assert`,
 `fakeStorage`); add new tests above `// ---- report ----`.
 `tests.html` runs the same file in a browser. Only `logic.js` is unit

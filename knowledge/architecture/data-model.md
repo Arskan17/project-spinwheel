@@ -3,7 +3,7 @@ type: Data Model
 title: Data model
 description: Shape of the workspace, sections, wheel items and tickets, and the rules each field follows.
 tags: [architecture, state, sections]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T14:10:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
 ---
@@ -26,8 +26,11 @@ sources:
 ```
 
 A section's `{ wheel, pile }` is exactly the pre-sections state, so
-`addProject`, `removeProject`, `confirmPick`, `toggleDone`,
-`returnToWheel`, `addNames` and `mergeBackup` all work on one section.[^logic]
+`addProject`, `removeProject`, `renameItem`, `confirmPick`, `toggleDone`,
+`returnToWheel`, `addNames` and `mergeBackup` all work on one section.
+`renameItem(state, id, name)` finds the id on the wheel or the pile and
+returns `{ state, error }` (`'empty'`, `'duplicate'`, `'missing'`); an
+unchanged name returns the same state object (since 2026-11-29).[^logic]
 
 | Field | Rule |
 |---|---|

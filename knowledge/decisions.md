@@ -3,7 +3,7 @@ type: Decision Record
 title: Design decisions
 description: Choices already made for the spinwheel and the reasons, so new sessions don't reopen them.
 tags: [decisions, design]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T14:10:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
 sources:
   - { id: design, resource: ../docs/superpowers/specs/2026-11-21-spinwheel-design.md, title: Original design spec }
   - { id: sections-session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections implementation session }
@@ -27,6 +27,15 @@ sources:
 - The Spin/Swipe choice is **global**, not per section.
 - Swipe: a skipped card never comes straight back; projects added mid-round
   join at the next reshuffle.
+
+# Editing names (2026-11-29)
+
+- Rename **in place** (inline text box), not in a dialog: fixing a typo
+  should be one click and keep your place in the list.
+- Same rules as adding. The duplicate check applies to the wheel only, like
+  adding; tickets just can't be empty.
+- Leaving the field saves; a rejected name on blur falls back to the old one
+  (announced) instead of leaving a stray open editor.
 
 # Sections (2026-11-27)[^sections-session]
 

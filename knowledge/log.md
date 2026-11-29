@@ -1,5 +1,8 @@
 # Update log
 
+## 2026-11-29
+* **Update**: Projects can be [renamed in place](/features/editing-names.md), on the wheel (✎) and on tickets (Edit). New `renameItem` in `logic.js`, 6 tests. Branch `ao/project-spinwheel-6/edit-items`.
+
 ## 2026-11-27
 * **Creation**: Wrote this knowledge bundle (OKF v0.2) covering everything up to sections.
 * **Update**: Added [sections](/features/sections.md): several wheels, each with its own pile, plus v2 backups. Branch `ao/project-spinwheel-5/sections`, not merged yet.

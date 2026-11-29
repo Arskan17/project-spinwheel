@@ -3,7 +3,7 @@ type: Code Map
 title: Modules
 description: Which file does what in the spinwheel, and the rule that pure logic lives in logic.js and DOM code in app.js.
 tags: [architecture, files]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T12:35:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
 sources:
   - { id: code, resource: ../../, title: Repository root }
 ---
@@ -45,3 +45,7 @@ sources:
 - `resetView()` zeroes rotation and the swipe deck; called on section switch,
   new section, delete and replace-import.
 - Event handling is delegated on the lists via `data-action` / `data-id`.
+- `editing` (`{ id, value, error }`) is the open name editor; `render()`
+  draws it in place of the name and refocuses it if it had focus. `store()`
+  saves without redrawing. See [editing names](/features/editing-names.md)
+  for why a blur-save waits for the pointer to come up before redrawing.
