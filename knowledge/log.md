@@ -4,6 +4,7 @@
 * **Update**: Projects can be [renamed in place](/features/editing-names.md), on the wheel (✎) and on tickets (Edit). New `renameItem` in `logic.js`, 6 tests. PR #8 from `ao/project-spinwheel-6/edit-items`, not merged yet.
 
 ## 2026-11-28
+* **Update**: PR #7 merged into `main`: this knowledge bundle and the `CLAUDE.md` that points to it.
 * **Update**: PR #6 merged into `main`: [sections](/features/sections.md) are live.
 
 ## 2026-11-27

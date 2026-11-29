@@ -28,6 +28,7 @@ sources:
 | #4 | ao/project-spinwheel-4/chrome-extension | Chrome extension | 2026-11-26 18:18 |
 | #5 | ao/project-spinwheel-4/chrome-sync | Chrome sync, **into #4's branch, not main** | 2026-11-26 18:19 |
 | #6 | ao/project-spinwheel-5/sections | Sections, each with its own wheel and tickets | 2026-11-28 06:30 |
+| #7 | ao/project-spinwheel-5/okf-knowledge | This OKF knowledge bundle | 2026-11-28 06:31 |
 
 # Lesson: stacked PRs
 
