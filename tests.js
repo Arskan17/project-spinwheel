@@ -495,6 +495,55 @@ test('mergeWorkspace joins by id or name and adds the rest', () => {
   assertEqual(r.ws.activeId, home, 'active unchanged');
 });
 
+// ---- Editing names ----
+
+test('renameItem fixes a wheel name in place', () => {
+  const s = withProjects('Garden shde', 'Bike');
+  const id = s.wheel[0].id;
+  const r = L.renameItem(s, id, '  Garden shed ');
+  assertEqual(r.error, null);
+  assertEqual(names(r.state.wheel), ['Garden shed', 'Bike']);
+  assertEqual(r.state.wheel[0].id, id, 'id kept');
+  assertEqual(names(s.wheel), ['Garden shde', 'Bike'], 'input not mutated');
+});
+
+test('renameItem fixes a ticket and keeps done and pickedAt', () => {
+  let s = withProjects('Reprot');
+  const id = s.wheel[0].id;
+  s = L.toggleDone(L.confirmPick(s, id, 1000), id);
+  const r = L.renameItem(s, id, 'Report');
+  assertEqual(r.error, null);
+  assertEqual(r.state.pile, [{ id, name: 'Report', done: true, pickedAt: 1000 }]);
+});
+
+test('renameItem rejects empty and missing, keeps state', () => {
+  const s = withProjects('Bike');
+  assertEqual(L.renameItem(s, s.wheel[0].id, '   ').error, 'empty');
+  assertEqual(L.renameItem(s, 'nope', 'Car').error, 'missing');
+  assert(L.renameItem(s, 'nope', 'Car').state === s, 'same state');
+});
+
+test('renameItem rejects a duplicate wheel name but allows a case change', () => {
+  const s = withProjects('Bike', 'Shed');
+  const shed = s.wheel[1].id;
+  assertEqual(L.renameItem(s, shed, ' BIKE ').error, 'duplicate');
+  const r = L.renameItem(s, shed, 'shed');
+  assertEqual(r.error, null);
+  assertEqual(names(r.state.wheel), ['Bike', 'shed']);
+});
+
+test('renameItem returns the same state when nothing changes', () => {
+  const s = withProjects('Bike');
+  const r = L.renameItem(s, s.wheel[0].id, ' Bike ');
+  assert(r.state === s && r.error === null, 'unchanged');
+});
+
+test('renameItem truncates to 60 like adding', () => {
+  const s = withProjects('Bike');
+  const r = L.renameItem(s, s.wheel[0].id, 'b'.repeat(80));
+  assertEqual(r.state.wheel[0].name.length, 60);
+});
+
 // ---- report ----
 const failed = results.filter((r) => !r.ok);
 const summary = `${failed.length ? 'FAIL' : 'PASS'} ${failed.length ? failed.length : results.length}`;
