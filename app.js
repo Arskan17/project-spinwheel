@@ -640,7 +640,10 @@ function startEdit(id) {
   if (editing) finishEdit({ blur: true });
   editing = { id, value: item.name, error: '' };
   render();
-  document.querySelector('.edit-input')?.select();
+  // select() isn't specified to move focus (WebKit doesn't), so focus first.
+  const input = document.querySelector('.edit-input');
+  input?.focus();
+  input?.select();
 }
 
 const editErrorText = (error, typed) => (error === 'empty'
