@@ -4,7 +4,7 @@ title: Editing names
 description: Renaming a project in place, on the wheel or on a ticket, instead of deleting and re-adding it.
 tags: [feature, editing, wheel, tickets]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T14:00:00Z }
 verified: { by: process:headless-chromium-check, at: 2026-11-29T12:00:00Z }
 sources:
   - { id: app, resource: ../../app.js, title: app.js }
@@ -49,6 +49,9 @@ the name is rejected then, the old name stays and that is announced.
   click has run.[^app]
 - After a Tab-away redraw, focus moves to the rebuilt twin of the control
   Tab landed on (same `data-action` / `data-id`).
+- `startEdit` calls `focus()` **before** `select()`: `select()` isn't specified
+  to move focus (WebKit doesn't), and an editor that never had focus is never
+  saved or closed by a blur (PR #8 review).
 - `resetView()` closes any editor (section switch, delete, replace import).
 
 # Checked
@@ -56,7 +59,8 @@ the name is rejected then, the old name stays and that is announced.
 51 logic tests. Headless Chromium: Enter/Esc, duplicate and empty errors,
 ticket rename keeping done, click-away onto ✕ (rename saved and remove
 worked), click-away onto another ✎, Tab-away, double-click, reload, swipe
-card showing the new name, no console errors; screenshots at 1440 and 360 px.
+card showing the new name, no console errors, and focus landing in the
+editor with a WebKit-like `select()` stub; screenshots at 1440 and 360 px.
 
 [^request]: Owner request
 [^logic]: logic.js
