@@ -3,7 +3,7 @@ type: Playbook
 title: Git and PRs
 description: Branch naming, commit style and PR history for the spinwheel repo, including the stacked-PR mistake to avoid.
 tags: [workflow, git, github]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T12:35:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T13:00:00Z }
 sources:
   - { id: gh, resource: "https://github.com/Arskan17/project-spinwheel/pulls?q=is%3Apr", title: Pull requests }
 ---
@@ -27,6 +27,7 @@ sources:
 | #3 | ao/project-spinwheel-3/swipe-mode | Swipe mode | 2026-11-23 22:04 |
 | #4 | ao/project-spinwheel-4/chrome-extension | Chrome extension | 2026-11-26 18:18 |
 | #5 | ao/project-spinwheel-4/chrome-sync | Chrome sync, **into #4's branch, not main** | 2026-11-26 18:19 |
+| #6 | ao/project-spinwheel-5/sections | Sections, each with its own wheel and tickets | 2026-11-28 06:30 |
 
 # Lesson: stacked PRs
 
