@@ -359,6 +359,57 @@ button { cursor: pointer; }
 
 .remove:hover { background: var(--booth); color: var(--ticket); }
 
+.edit {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  margin-right: -0.5rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--haze);
+  font-size: 1rem;
+}
+
+.edit:hover { background: var(--booth); color: var(--ticket); }
+.edit[hidden] { display: none; }
+
+/* Editing a name in place, in the wheel list or on a ticket. */
+.edit-field {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.15rem;
+}
+
+.edit-input {
+  width: 100%;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  border: 2px solid var(--bulb);
+  border-radius: 0.35rem;
+  background: var(--booth);
+  color: var(--ticket);
+  font-weight: inherit;
+}
+
+.edit-input:focus-visible { outline: none; }
+.edit-input[aria-invalid="true"] { border-color: #EF5B3E; }
+
+.edit-error { color: var(--bulb); font-size: 0.85rem; }
+.edit-error:empty { display: none; }
+.edit-hint { color: var(--haze); font-size: 0.75rem; }
+
+.ticket .edit-input {
+  background: #fff;
+  color: var(--ink);
+  border-color: var(--ink);
+  font-size: 1.05rem;
+}
+
+.ticket .edit-error { color: #B3341C; font-weight: 600; }
+.ticket .edit-hint { color: rgb(35 28 72 / 0.7); }
+
 /* Tickets */
 
 .pile-empty {
@@ -449,6 +500,20 @@ button { cursor: pointer; }
 }
 
 .back:hover { text-decoration: underline; }
+
+.ticket-edit {
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.2rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.ticket-edit[hidden] { display: none; }
 
 /* A finished project: struck through, with a punched hole. */
 .ticket.done .name {

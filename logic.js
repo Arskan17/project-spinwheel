@@ -57,6 +57,27 @@ export function returnToWheel(state, id) {
   };
 }
 
+// Fix a project's name, on the wheel or on a ticket. Same cleaning as adding;
+// a wheel name must stay unique on the wheel (case-insensitive, itself
+// excluded, so changing only the case is fine). Tickets keep done/pickedAt.
+// Errors: 'empty', 'duplicate', 'missing'. An unchanged name returns the
+// same state object, so callers can skip saving.
+export function renameItem(state, id, name) {
+  const clean = cleanName(name);
+  if (!clean) return { state, error: 'empty' };
+  const list = state.wheel.some((p) => p.id === id) ? 'wheel'
+    : state.pile.some((p) => p.id === id) ? 'pile' : null;
+  if (!list) return { state, error: 'missing' };
+  if (state[list].find((p) => p.id === id).name === clean) return { state, error: null };
+  if (list === 'wheel' && state.wheel.some((p) => p.id !== id && sameName(p.name, clean))) {
+    return { state, error: 'duplicate' };
+  }
+  return {
+    state: { ...state, [list]: state[list].map((p) => (p.id === id ? { ...p, name: clean } : p)) },
+    error: null,
+  };
+}
+
 const isObj = (v) => v !== null && typeof v === 'object';
 const validName = (v) => typeof v === 'string' && v.trim().length > 0;
 const isWheelItem = (p) => isObj(p) && typeof p.id === 'string' && validName(p.name);

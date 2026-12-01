@@ -3,16 +3,15 @@ type: Feature
 title: Sections
 description: Separate spaces (Work, Home…), each with its own wheel, swipe deck and Working on & done tickets, picked from a list on the left.
 tags: [feature, sections]
-status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T14:10:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T13:00:00Z }
 verified: { by: process:headless-chromium-check, at: 2026-11-27T12:20:00Z }
 sources:
   - { id: app, resource: ../../app.js, title: app.js }
   - { id: request, resource: "owner request in session project-spinwheel-5, 2026-11-27", title: Owner request }
 ---
 
-Status `draft`: built and tested on branch `ao/project-spinwheel-5/sections`,
-not merged into `main` yet (2026-11-27).
+Merged into `main` with PR #6 (branch `ao/project-spinwheel-5/sections`)
+on 2026-11-28.
 
 # What the owner asked for
 

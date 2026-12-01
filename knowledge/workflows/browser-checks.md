@@ -3,7 +3,7 @@ type: Playbook
 title: Headless browser checks
 description: Driving the spinwheel in user-local headless Chromium (Playwright) for UI checks and screenshots, and the traps already hit.
 tags: [workflow, testing, playwright]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T12:35:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T15:00:00Z }
 sources:
   - { id: hc-readme, resource: ~/.local/share/headless-chromium/README.md, title: Headless Chromium setup notes }
   - { id: session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections session }
@@ -36,6 +36,9 @@ Keep scripts and screenshots in `/tmp`, then read the PNGs to look at them.
 - Import: `page.setInputFiles('#import-file', path)`.
 - Wait for a spin: `page.waitForSelector('#result[open]', { timeout: 8000 })`.
 - Check widths 1440, 960, 400 and 360 (side panel).
+- Touch: `browser.newContext({ hasTouch: true, isMobile: true })` and
+  `page.tap(selector)`. Tap events differ from mouse (focus moves after
+  `pointerup`), so test taps separately from `page.click`.
 
 # Traps already hit[^session]
 
