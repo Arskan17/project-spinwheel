@@ -5,6 +5,8 @@ import {
   addSection, renameSection, removeSection, isEmptySection, isBlankWorkspace,
   exportWorkspace, exportFileName, parseAnyBackup, mergeBackup, mergeWorkspace,
   parseNameList, addNames,
+  syncItemsOnly, toSyncItems, syncChanges, sameSyncItems, joinSync,
+  syncUsage, syncProblem, loadSyncBase, SYNC_QUOTA_BYTES, SYNC_MAX_KEYS,
   drawCard,
   pickIndex, targetRotation, indexAtPointer, sliceColors, easeOutCubic,
 } from './logic.js';
@@ -24,7 +26,7 @@ const FLY_MS = 260;
 
 const $ = (id) => document.getElementById(id);
 const el = {
-  pickNote: $('pick-note'),
+  pickNote: $('pick-note'), syncWarn: $('sync-warn'),
   wheel: $('wheel'), canvas: $('wheel-canvas'), pointer: $('pointer'), spin: $('spin'),
   empty: $('wheel-empty'), side: $('side'),
   form: $('add-form'), input: $('add-input'), addError: $('add-error'),
@@ -48,6 +50,21 @@ const el = {
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const dateFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+
+// In the extension the workspace also lives in chrome.storage.sync, so it
+// follows you to your other computers (see "Browser sync" below). The full
+// copy in localStorage is always kept. The website has no sync.
+let syncArea = (() => { try { return globalThis.chrome?.storage?.sync ?? null; } catch { return null; } })();
+let synced = {};          // what browser sync held when this window last caught up
+let joined = false;       // false until there's something to sync (see joinWith)
+let syncChain = Promise.resolve();
+let syncWrites = 0;       // bumps when a write starts, so reads that overlap one get redone
+let syncPending = 0;      // writes queued or in flight
+let refreshDue = false;   // a refresh was held back by a write; run it when writes settle
+let remoteWaiting = false; // a change from elsewhere arrived mid-spin or mid-swipe
+let retryTimer = null;
+let backoff = false;      // after a refused write, retry on a timer instead of at once
+let localSaved = true;
 
 // The workspace holds every section; `state` is the active one's { wheel, pile }.
 let ws = loadWorkspace(storage);
@@ -90,11 +107,169 @@ function commitWs(next, message) {
 function store(next) {
   ws = next;
   state = activeSection(ws);
-  const saved = saveWorkspace(storage, ws);
-  el.saveNote.textContent = saved
-    ? 'Saved in this browser.'
-    : 'This browser blocks saving, so changes last only until you close the tab.';
-  el.saveNote.classList.toggle('warn', !saved);
+  saveLocal();
+  if (syncArea) queueSync();
+  else setSaveNote(localSaved ? NOTE_LOCAL : NOTE_NOT_SAVED, !localSaved);
+}
+
+// The local copy, plus (in the extension, once joined) the sync base it
+// matches, in one write.
+function saveLocal() {
+  localSaved = saveWorkspace(storage, ws, syncArea && joined ? synced : null);
+}
+
+const NOTE_LOCAL = 'Saved in this browser.';
+const NOTE_NOT_SAVED = 'Not saved: this browser blocks saving, so changes last only until you close the tab.';
+const NOTE_SYNCED = 'Saved on this computer and in browser sync.';
+const NOTE_NO_SYNC = 'Saved on this computer only: browser sync isn’t available here.';
+
+function setSaveNote(text, warn) {
+  el.saveNote.textContent = text;
+  el.saveNote.classList.toggle('warn', warn);
+  // Problems also show at the top, where the side panel always shows them.
+  el.syncWarn.textContent = warn ? text : '';
+  el.syncWarn.hidden = !warn;
+}
+
+// ---------- Browser sync (extension only) ----------
+
+const kb = (bytes) => Math.ceil(bytes / 1024);
+
+function syncFailText(problem, items) {
+  const kept = 'Everything is still saved on this computer.';
+  if (!localSaved) return NOTE_NOT_SAVED;
+  if (problem === 'keys') {
+    return `Not synced: too many projects for browser sync (${syncUsage(items).keys} entries, ${SYNC_MAX_KEYS} at most). ${kept} Remove old tickets or a section to sync again.`;
+  }
+  if (problem === 'bytes') {
+    return `Not synced: browser sync is full (${kb(syncUsage(items).bytes)} KB of ${kb(SYNC_QUOTA_BYTES)} KB). ${kept} Remove old tickets or a section, or shorten long names, to sync again.`;
+  }
+  if (problem === 'item') return `Not synced: one entry is too big for browser sync. ${kept}`;
+  return `Not synced: browser sync refused the change (too many changes a minute, or it’s full). ${kept} Trying again in a minute.`;
+}
+
+function syncOk() {
+  setSaveNote(localSaved ? NOTE_SYNCED : NOTE_NOT_SAVED, !localSaved);
+}
+
+// Merge the local copy with what browser sync holds. With a saved base
+// (this computer synced before) it's entry by entry, so local changes that
+// never reached sync survive; the first time, local data is merged in like
+// Import → Merge. A blank local workspace with nothing in sync stays
+// unjoined and writes nothing, so a fresh install never uploads an empty
+// section before the data from your other computers arrives.
+// Returns false (not joined), 'same' or 'changed'.
+function joinWith(remote) {
+  const base = joined ? synced : loadSyncBase(storage);
+  if (!base && isBlankWorkspace(ws) && !Object.keys(remote).length) return false;
+  const next = joinSync(ws, remote, base);
+  joined = true;
+  synced = remote;
+  const same = sameSyncItems(toSyncItems(ws), toSyncItems(next)) && next.activeId === ws.activeId;
+  if (!same) {
+    if (next.activeId !== ws.activeId) resetView();
+    ws = next;
+    state = activeSection(ws);
+  }
+  saveLocal();
+  return same ? 'same' : 'changed';
+}
+
+async function startSync() {
+  let remote;
+  try {
+    remote = syncItemsOnly(await syncArea.get(null));
+  } catch {
+    syncArea = null;
+    setSaveNote(NOTE_NO_SYNC, false);
+    return;
+  }
+  joinWith(remote);
+  queueSync();
+}
+
+// Writes run one at a time, each from the latest workspace.
+function queueSync() {
+  syncPending++;
+  syncChain = syncChain.then(flushSync).finally(() => {
+    syncPending--;
+    if (!syncPending && refreshDue) {
+      refreshDue = false;
+      refreshFromSync();
+    }
+  });
+}
+
+// Write only the entries that changed.
+async function flushSync() {
+  if (!syncArea) return;
+  if (!joined) {
+    let remote;
+    try { remote = syncItemsOnly(await syncArea.get(null)); } catch { return; }
+    const joinedNow = joinWith(remote);
+    if (!joinedNow) {
+      syncOk(); // nothing to sync yet
+      return;
+    }
+    if (joinedNow === 'changed') render();
+  }
+  const desired = toSyncItems(ws, synced);
+  const problem = syncProblem(desired);
+  if (problem) {
+    setSaveNote(syncFailText(problem, desired), true);
+    return;
+  }
+  const { set, remove } = syncChanges(synced, desired);
+  if (!Object.keys(set).length && !remove.length) {
+    syncOk();
+    return;
+  }
+  syncWrites++;
+  try {
+    // New entries first, so a failed write never leaves projects missing.
+    if (Object.keys(set).length) {
+      await syncArea.set(set);
+      synced = { ...synced, ...set };
+    }
+    if (remove.length) {
+      await syncArea.remove(remove);
+      synced = Object.fromEntries(Object.entries(synced).filter(([k]) => !remove.includes(k)));
+    }
+    saveLocal();
+    syncOk();
+  } catch {
+    setSaveNote(syncFailText(null), true);
+    refreshDue = true; // learn what sync actually holds before the next try
+    backoff = true;    // but don't retry straight away: rate limits last a minute
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => { backoff = false; queueSync(); }, 60_000);
+  }
+}
+
+// Catch up after another computer, tab or the side panel changed something.
+// Runs only when no write is in flight, so it never reads a halfway write.
+async function refreshFromSync() {
+  if (!syncArea) return;
+  if (syncPending) { refreshDue = true; return; }
+  if (spinning || flying) { remoteWaiting = true; return; }
+  const seen = syncWrites;
+  let remote;
+  try { remote = syncItemsOnly(await syncArea.get(null)); } catch { return; }
+  if (syncPending) { refreshDue = true; return; }
+  if (seen !== syncWrites) { refreshFromSync(); return; }
+  if (spinning || flying) { remoteWaiting = true; return; }
+  const result = joinWith(remote);
+  if (!result) return;
+  if (result === 'changed') render();
+  // Local changes that sync doesn't have yet. After a refused write the
+  // retry timer (or your next change) does this instead.
+  if (!backoff) queueSync();
+}
+
+function catchUpAfterBusy() {
+  if (!remoteWaiting) return;
+  remoteWaiting = false;
+  refreshFromSync();
 }
 
 // ---------- Rendering ----------
@@ -332,6 +507,7 @@ function decide(accept) {
     }
     if (cardId) dealAnimation();
     if (hadFocus) (cardId ? el.card : el.input).focus();
+    catchUpAfterBusy();
   }, reducedMotion.matches ? 0 : FLY_MS);
 }
 
@@ -578,7 +754,10 @@ function finishSpin(pickedId, to) {
   setBusy(false);
   render();
   const picked = state.wheel.find((p) => p.id === pickedId);
-  if (!picked) return;
+  if (!picked) {
+    catchUpAfterBusy();
+    return;
+  }
   el.resultName.textContent = picked.name;
   el.dialog.dataset.id = pickedId;
   el.dialog.showModal();
@@ -606,6 +785,12 @@ el.keep.addEventListener('click', () => {
 el.again.addEventListener('click', () => {
   el.dialog.close();
   spin();
+});
+
+// A change from elsewhere that came in during the spin waits until the
+// result dialog is closed, so the pick still refers to the wheel you saw.
+el.dialog.addEventListener('close', () => {
+  if (!spinning) catchUpAfterBusy();
 });
 
 el.form.addEventListener('submit', (e) => {
@@ -1068,6 +1253,18 @@ if (location.protocol === 'chrome-extension:'
   $('open-tab').hidden = false;
 }
 
+// Load from browser sync, then keep the side panel, tabs and other
+// computers in step through it.
+if (syncArea) await startSync();
+if (syncArea) {
+  state = activeSection(ws);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'sync' && Object.keys(changes).some((k) => k.startsWith('s:') || k.startsWith('i:'))) {
+      refreshFromSync();
+    }
+  });
+}
+
 // Keep two open tabs (or the side panel and a tab) in step.
 window.addEventListener('storage', (e) => {
   if (e.key !== WORKSPACE_KEY || spinning) return;
@@ -1076,7 +1273,17 @@ window.addEventListener('storage', (e) => {
   if (fresh.activeId !== ws.activeId) resetView();
   ws = fresh;
   state = activeSection(ws);
+  // In the extension the other window saved the sync base its copy matches;
+  // take both, or its older copy would look like local deletions here.
+  if (syncArea) {
+    const base = loadSyncBase(storage);
+    if (base) {
+      synced = base;
+      joined = true;
+    }
+  }
   render();
+  if (syncArea) refreshFromSync();
 });
 
 new ResizeObserver(resizeCanvas).observe(el.wheel);

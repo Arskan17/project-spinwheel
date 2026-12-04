@@ -107,6 +107,18 @@ button { cursor: pointer; }
 
 .open-tab[hidden] { display: none; }
 
+.sync-warn {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.85rem;
+  max-width: 60ch;
+  border: 2px solid var(--bulb);
+  border-radius: 0.5rem;
+  color: var(--bulb);
+  font-weight: 600;
+}
+
+.sync-warn[hidden] { display: none; }
+
 /* ---------- Layout ---------- */
 
 .booth {
