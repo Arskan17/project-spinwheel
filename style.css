@@ -586,6 +586,14 @@ button { cursor: pointer; }
 
 .save-note.warn { color: var(--bulb); }
 
+.pick-note {
+  margin: 0 auto 0.75rem;
+  max-width: 34rem;
+  color: var(--bulb);
+  text-align: center;
+  font-size: 0.95rem;
+}
+
 /* ---------- Result dialog: the winning ticket ---------- */
 
 .result {

@@ -1,5 +1,6 @@
 import {
   addProject, removeProject, confirmPick, toggleDone, returnToWheel, renameItem, MAX_NAME_LENGTH,
+  MAX_ITEMS, isFull,
   WORKSPACE_KEY, loadWorkspace, saveWorkspace, activeSection, selectSection, updateSection,
   addSection, renameSection, removeSection, isEmptySection, isBlankWorkspace,
   exportWorkspace, exportFileName, parseAnyBackup, mergeBackup, mergeWorkspace,
@@ -23,6 +24,7 @@ const FLY_MS = 260;
 
 const $ = (id) => document.getElementById(id);
 const el = {
+  pickNote: $('pick-note'),
   wheel: $('wheel'), canvas: $('wheel-canvas'), pointer: $('pointer'), spin: $('spin'),
   empty: $('wheel-empty'), side: $('side'),
   form: $('add-form'), input: $('add-input'), addError: $('add-error'),
@@ -124,6 +126,9 @@ function render() {
   el.spin.disabled = n === 0;
   el.spin.setAttribute('aria-disabled', String(spinning));
   el.empty.hidden = n > 0;
+  // A full Working on & done list blocks picking; say so where you pick.
+  el.pickNote.hidden = !(n && isFull(state.pile));
+  el.pickNote.textContent = pileFullText();
   renderMode();
   renderCard();
   drawWheel();
@@ -197,7 +202,8 @@ function revealActiveSection() {
 
 function renderWheelList() {
   const colors = sliceColors(state.wheel.length, PAINTS.length);
-  el.wheelCount.textContent = state.wheel.length;
+  el.wheelCount.textContent = isFull(state.wheel)
+    ? `${state.wheel.length} · full` : state.wheel.length;
   el.wheelList.replaceChildren(...state.wheel.map((p, i) => {
     const swatch = make('span', { className: 'swatch' });
     swatch.style.background = PAINTS[colors[i]];
@@ -215,7 +221,7 @@ function renderWheelList() {
 function renderPile() {
   const doneCount = state.pile.filter((p) => p.done).length;
   el.pileCount.textContent = state.pile.length
-    ? `${doneCount} of ${state.pile.length} done`
+    ? `${doneCount} of ${state.pile.length} done${isFull(state.pile) ? ' · full' : ''}`
     : '';
   el.pileEmpty.hidden = state.pile.length > 0;
   el.pileList.replaceChildren(...state.pile.map((p) => {
@@ -295,6 +301,12 @@ function decide(accept) {
   const id = cardId;
   const picked = state.wheel.find((p) => p.id === id);
   if (!picked) return;
+  if (accept && isFull(state.pile)) {
+    el.card.classList.add('settle');
+    setDrag(0);
+    el.announce.textContent = pileFullText();
+    return;
+  }
   const hadFocus = el.deck.contains(document.activeElement);
   flying = true;
   setDrag(accept ? 1 : -1); // shows the stamp even from a button press
@@ -528,6 +540,10 @@ function tickPointer() {
 function spin() {
   const n = state.wheel.length;
   if (spinning || n === 0 || el.dialog.open) return;
+  if (isFull(state.pile)) {
+    el.announce.textContent = pileFullText();
+    return;
+  }
 
   const index = pickIndex(n, rand);
   const pickedId = state.wheel[index].id;
@@ -577,6 +593,10 @@ el.keep.addEventListener('click', () => {
   const picked = state.wheel.find((p) => p.id === id);
   el.dialog.close();
   if (!picked) return;
+  if (isFull(state.pile)) { // filled up in another window meanwhile
+    el.announce.textContent = pileFullText();
+    return;
+  }
   arrivingId = id;
   commit(confirmPick(state, id, Date.now()), `${picked.name} moved to working on and done.`);
   arrivingId = null;
@@ -600,12 +620,40 @@ el.form.addEventListener('submit', (e) => {
     el.addError.textContent = `“${typed.trim()}” is already on the wheel.`;
     return;
   }
+  if (error === 'full') {
+    el.addError.textContent = wheelFullText();
+    return;
+  }
   el.addError.textContent = '';
   el.input.value = '';
   commit(next, `${next.wheel.at(-1).name} added to the wheel.`);
 });
 
 el.input.addEventListener('input', () => { el.addError.textContent = ''; });
+
+// ---------- The 32-item cap ----------
+
+function wheelFullText() {
+  const n = state.wheel.length;
+  return n > MAX_ITEMS
+    ? `This wheel has ${n} projects, over the limit of ${MAX_ITEMS}. Remove ${n - MAX_ITEMS + 1} before adding more.`
+    : `The wheel is full: ${MAX_ITEMS} projects at most. Remove one to make room.`;
+}
+
+function pileFullText() {
+  const n = state.pile.length;
+  const size = n > MAX_ITEMS ? `has ${n} tickets, over the limit of ${MAX_ITEMS}` : `is full (${MAX_ITEMS} tickets)`;
+  return `Working on & done ${size}. Put tickets back on the wheel (and remove them there if you’re finished with them) before picking another.`;
+}
+
+const LIST_NAMES = { wheel: 'on the wheel', pile: 'in Working on & done' };
+
+// "Not imported: “Work” would have 33 on the wheel. …" for every list a
+// merge or name list would push over the cap. Nothing is changed.
+function capRefusal(over, fix) {
+  const parts = over.map((o) => `“${o.name}” would have ${o.count} ${LIST_NAMES[o.list]}`);
+  return `Not imported: ${parts.join('; ')}. Each list holds at most ${MAX_ITEMS}. Nothing was changed. ${fix}`;
+}
 
 function focusAfterRemoval(list, selector, index, fallback) {
   const items = list.querySelectorAll(selector);
@@ -745,6 +793,11 @@ el.pileList.addEventListener('click', (e) => {
   if (!btn) return;
   const index = state.pile.findIndex((p) => p.id === btn.dataset.id);
   const name = state.pile[index]?.name;
+  if (isFull(state.wheel)) {
+    el.addError.textContent = `${name} can’t go back: ${wheelFullText()}`;
+    el.announce.textContent = el.addError.textContent;
+    return;
+  }
   commit(returnToWheel(state, btn.dataset.id), `${name} is back on the wheel.`);
   focusAfterRemoval(el.pileList, '.back', index, el.input);
 });
@@ -858,7 +911,13 @@ el.importDialog.addEventListener('close', () => {
       commit(incoming);
       setStatus(`Replaced “${name}” with the backup: ${describe(incoming)}.`);
     } else {
-      const { state: next, added } = mergeBackup(state, incoming);
+      const { state: next, added, over } = mergeBackup(state, incoming);
+      if (over.length) {
+        setStatus(capRefusal(over.map((list) => ({ name, list, count: next[list].length })),
+          'Make room first, or choose Replace.'), true);
+        el.importBtn.focus();
+        return;
+      }
       commit(next);
       setStatus(mergeStatus(added, incoming.wheel.length + incoming.pile.length - added));
     }
@@ -867,7 +926,12 @@ el.importDialog.addEventListener('close', () => {
     setStatus(`Replaced with the backup: ${describeWs(parsed.ws)}.`);
   } else {
     const total = parsed.ws.sections.reduce((n, s) => n + s.wheel.length + s.pile.length, 0);
-    const { ws: next, added, addedSections } = mergeWorkspace(ws, parsed.ws);
+    const { ws: next, added, addedSections, over } = mergeWorkspace(ws, parsed.ws);
+    if (over.length) {
+      setStatus(capRefusal(over, 'Make room first, or choose Replace.'), true);
+      el.importBtn.focus();
+      return;
+    }
     commitWs(next);
     setStatus(mergeStatus(added, total - added, addedSections));
   }
@@ -880,8 +944,14 @@ function importNames(text, csv) {
     setStatus('No project names found in that file.', true);
     return;
   }
-  const { state: next, added, skipped } = addNames(state, names);
+  const { state: next, added, skipped, full } = addNames(state, names);
   const where = `the “${activeSection(ws).name}” wheel`;
+  if (full) {
+    const count = state.wheel.length + added + full;
+    setStatus(capRefusal([{ name: activeSection(ws).name, list: 'wheel', count }],
+      'Remove some projects first, or split the list.'), true);
+    return;
+  }
   if (!added) {
     setStatus(`Nothing new: ${names.length === 1 ? 'that project is' : `all ${names.length} are`} already on ${where}.`);
     return;
