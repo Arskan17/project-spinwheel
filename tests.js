@@ -646,6 +646,195 @@ test('the cap does not lose items in parsed backups over the limit', () => {
   assertEqual(parsed.ws.sections[0].pile.length, 35);
 });
 
+// ---- Browser sync ----
+
+const syncWs = () => ({
+  sections: [
+    { id: 'a', name: 'Work', wheel: [{ id: 'w1', name: 'Slides' }, { id: 'w2', name: 'Report' }],
+      pile: [{ id: 'p1', name: 'Mail', done: true, pickedAt: 2000 }, { id: 'p2', name: 'Plan', done: false, pickedAt: 1000 }] },
+    { id: 'b', name: 'Home', wheel: [{ id: 'w1', name: 'Garden' }], pile: [] },
+  ],
+  activeId: 'b',
+});
+
+test('toSyncItems makes one entry per section and project', () => {
+  const items = L.toSyncItems(syncWs());
+  assertEqual(Object.keys(items).sort(), ['i:a:p1', 'i:a:p2', 'i:a:w1', 'i:a:w2', 'i:b:w1', 's:a', 's:b']);
+  assertEqual(items['s:b'], { n: 'Home', o: 1 });
+  assertEqual(items['i:a:w2'], { n: 'Report', o: 1 });
+  assertEqual(items['i:a:p1'], { n: 'Mail', d: 1, t: 2000 });
+});
+
+test('fromSyncItems round-trips and keeps the given active section', () => {
+  const ws = syncWs();
+  assertEqual(L.fromSyncItems(L.toSyncItems(ws), 'b'), ws);
+  assertEqual(L.fromSyncItems(L.toSyncItems(ws), 'gone').activeId, 'a');
+  assertEqual(L.fromSyncItems({}), null);
+});
+
+test('sync keys encode ids, so a colon in an id cannot collide', () => {
+  const ws = { sections: [{ id: 'x:y', name: 'A', wheel: [{ id: 'z', name: 'P' }], pile: [] },
+    { id: 'x', name: 'B', wheel: [{ id: 'y:z', name: 'Q' }], pile: [] }], activeId: 'x' };
+  const items = L.toSyncItems(ws);
+  assertEqual(Object.keys(items).length, 4);
+  assertEqual(L.fromSyncItems(items, 'x'), ws);
+});
+
+test('toSyncItems keeps order numbers, so removing or appending rewrites one entry', () => {
+  const ws = syncWs();
+  const before = L.toSyncItems(ws);
+  const removed = L.updateSection(ws, 'a', L.removeProject(ws.sections[0], 'w1'));
+  assertEqual(L.syncChanges(before, L.toSyncItems(removed, before)), { set: {}, remove: ['i:a:w1'] });
+  const added = L.addProject(ws.sections[0], 'New').state;
+  const ch = L.syncChanges(before, L.toSyncItems(L.updateSection(ws, 'a', added), before));
+  assertEqual(Object.values(ch.set).map((v) => v.n), ['New']);
+  assertEqual(Object.values(ch.set)[0].o, 2);
+});
+
+test('picking or ticking rewrites only that project', () => {
+  const ws = syncWs();
+  const before = L.toSyncItems(ws);
+  const picked = L.updateSection(ws, 'a', L.confirmPick(ws.sections[0], 'w1', 3000));
+  assertEqual(L.syncChanges(before, L.toSyncItems(picked, before)),
+    { set: { 'i:a:w1': { n: 'Slides', d: 0, t: 3000 } }, remove: [] });
+  const ticked = L.updateSection(ws, 'a', L.toggleDone(ws.sections[0], 'p2'));
+  assertEqual(Object.keys(L.syncChanges(before, L.toSyncItems(ticked, before)).set), ['i:a:p2']);
+});
+
+test('syncChanges compares fields, not key order', () => {
+  const a = { 'i:a:p': { n: 'X', d: 0, t: 5 } };
+  const b = { 'i:a:p': { t: 5, d: 0, n: 'X' } };
+  assertEqual(L.syncChanges(a, b), { set: {}, remove: [] });
+  assert(L.sameSyncItems(a, b));
+});
+
+test('fromSyncItems orders tickets newest first and wheel ties by id', () => {
+  const items = { 's:a': { n: 'A', o: 0 }, 'i:a:z': { n: 'Z', o: 3 }, 'i:a:y': { n: 'Y', o: 3 },
+    'i:a:old': { n: 'Old', d: 0, t: 1 }, 'i:a:new': { n: 'New', d: 1, t: 9 } };
+  const s = L.fromSyncItems(items).sections[0];
+  assertEqual(names(s.wheel), ['Y', 'Z']);
+  assertEqual(names(s.pile), ['New', 'Old']);
+});
+
+test('projects whose section was deleted come back in a Restored section', () => {
+  const items = { 's:a': { n: 'Work', o: 0 }, 'i:a:x': { n: 'X', o: 0 }, 'i:gone:y': { n: 'Y', d: 0, t: 1 } };
+  const ws = L.fromSyncItems(items);
+  assertEqual(ws.sections.map((s) => s.name), ['Work', L.RESTORED_SECTION_NAME]);
+  assertEqual(names(ws.sections[1].pile), ['Y']);
+});
+
+test('fromSyncItems ignores foreign and broken entries', () => {
+  const ws = L.fromSyncItems({ other: { n: 1 }, 's:a': { n: 'A', o: 0 }, 'i:a:x': 'nope',
+    'i:a:b:c': { n: 'Bad', o: 0 }, 'i:a:%E0%A4%A': { n: 'Bad', o: 1 }, 'i:a:ok': { n: 'Ok', o: 2 } });
+  assertEqual(names(ws.sections[0].wheel), ['Ok']);
+});
+
+test('rebaseSync: remote changes apply, local changes win, both merge', () => {
+  const base = L.toSyncItems(syncWs());
+  const mine = { ...base, 'i:a:w1': { n: 'Slides v2', o: 0 } };       // renamed here
+  const theirs = { ...base, 'i:a:w2': { n: 'Report', d: 0, t: 9 } };   // picked there
+  delete theirs['i:b:w1'];                                             // removed there
+  const merged = L.rebaseSync(mine, base, theirs);
+  assertEqual(merged['i:a:w1'].n, 'Slides v2');
+  assertEqual(merged['i:a:w2'].t, 9);
+  assert(!('i:b:w1' in merged), 'remote removal applies');
+});
+
+test('rebaseSync: same project changed on both, this computer wins locally', () => {
+  const base = { 'i:a:x': { n: 'X', o: 0 } };
+  const merged = L.rebaseSync({ 'i:a:x': { n: 'Mine', o: 0 } }, base, { 'i:a:x': { n: 'Theirs', o: 0 } });
+  assertEqual(merged['i:a:x'].n, 'Mine');
+});
+
+test('rebaseSync: section deleted there, project edited here, comes back restored', () => {
+  const base = L.toSyncItems(syncWs());
+  const mine = { ...base, 'i:b:w1': { n: 'Garden 2', o: 0 } };
+  const theirs = { ...base };
+  delete theirs['s:b'];
+  delete theirs['i:b:w1'];
+  const ws = L.fromSyncItems(L.rebaseSync(mine, base, theirs), 'a');
+  assertEqual(ws.sections.map((s) => s.name), ['Work', L.RESTORED_SECTION_NAME]);
+  assertEqual(names(ws.sections[1].wheel), ['Garden 2']);
+});
+
+test('rebaseSync: concurrent section renames, the later write is what sync holds', () => {
+  const base = L.toSyncItems(syncWs());
+  const merged = L.rebaseSync(base, base, { ...base, 's:a': { n: 'Job', o: 0 } });
+  assertEqual(L.fromSyncItems(merged).sections[0].name, 'Job');
+});
+
+test('joinSync first time: blank local takes sync, otherwise merges like Import', () => {
+  const remote = L.toSyncItems(syncWs());
+  assertEqual(L.joinSync(L.emptyWorkspace(), remote, null).sections.map((s) => s.name), ['Work', 'Home']);
+  const local = { sections: [{ id: 'l', name: 'work', wheel: [{ id: 'q', name: 'Local' }], pile: [] },
+    { id: 'm', name: 'Side', wheel: [], pile: [] }], activeId: 'l' };
+  const joined = L.joinSync(local, remote, null);
+  assertEqual(joined.sections.map((s) => s.name), ['Work', 'Home', 'Side']);
+  assertEqual(names(joined.sections[0].wheel), ['Slides', 'Report', 'Local']);
+  assertEqual(L.joinSync(local, {}, null), local, 'empty sync keeps local');
+});
+
+test('joinSync later: unsynced local changes survive, remote changes apply', () => {
+  const ws = syncWs();
+  const base = L.toSyncItems(ws);
+  const local = L.updateSection(ws, 'b', L.addProject(ws.sections[1], 'Offline idea').state);
+  const remote = { ...base, 's:a': { n: 'Job', o: 0 } };
+  const joined = L.joinSync(local, remote, base);
+  assertEqual(joined.sections[0].name, 'Job');
+  assertEqual(names(joined.sections[1].wheel), ['Garden', 'Offline idea']);
+  assertEqual(joined.activeId, 'b');
+});
+
+test('joinSync keeps over-limit lists instead of dropping', () => {
+  const remote = L.toSyncItems({ sections: [{ id: 'a', name: 'Work', ...fullWheel(), pile: [] }], activeId: 'a' });
+  const local = { sections: [{ id: 'l', name: 'Work', wheel: [{ id: 'q', name: 'Extra' }], pile: [] }], activeId: 'l' };
+  assertEqual(L.joinSync(local, remote, null).sections[0].wheel.length, 33);
+});
+
+const longName = (ch) => ch.repeat(L.MAX_NAME_LENGTH);
+const fullSection = (id, ch) => ({
+  id, name: longName(ch),
+  wheel: Array.from({ length: 32 }, (_, i) => ({ id: crypto.randomUUID(), name: (i + longName(ch)).slice(0, 60) })),
+  pile: Array.from({ length: 32 }, (_, i) => ({ id: crypto.randomUUID(), name: (i + longName(ch)).slice(0, 60), done: true, pickedAt: 1764000000000 + i })),
+});
+
+test('sync quota: a full section fits; 7 full sections fit, 8 do not (512 entries)', () => {
+  const ws = (n, ch = 'x') => ({ sections: Array.from({ length: n }, () => fullSection(crypto.randomUUID(), ch)), activeId: null });
+  const seven = L.syncUsage(L.toSyncItems(ws(7)));
+  assertEqual(seven.keys, 7 * 65);
+  assert(seven.bytes < L.SYNC_QUOTA_BYTES, `7 full sections: ${seven.bytes} bytes`);
+  assertEqual(L.syncProblem(L.toSyncItems(ws(7))), null);
+  assertEqual(L.syncProblem(L.toSyncItems(ws(8))), 'keys');
+});
+
+test('sync quota: worst-case names stay under 8 KB per entry; bytes run out first', () => {
+  const items = L.toSyncItems({ sections: [fullSection('s', '<'), fullSection('t', '😀')], activeId: 's' });
+  const u = L.syncUsage(items);
+  assert(u.biggest < 600, `biggest entry ${u.biggest}`);
+  const many = { sections: Array.from({ length: 7 }, () => fullSection(crypto.randomUUID(), '<')), activeId: null };
+  assertEqual(L.syncProblem(L.toSyncItems(many)), 'bytes');
+});
+
+test('sync base is saved with the workspace, and bad data loads as null', () => {
+  const storage = fakeStorage();
+  assertEqual(L.loadSyncBase(storage), null);
+  const ws = syncWs();
+  const items = L.toSyncItems(ws);
+  assert(L.saveWorkspace(storage, ws, items));
+  assertEqual(L.loadSyncBase(storage), items);
+  assertEqual(L.loadWorkspace(storage), ws, 'the workspace loads as before');
+  L.saveWorkspace(storage, ws);
+  assertEqual(L.loadSyncBase(storage), null, 'saving without a base drops it');
+  assertEqual(L.loadSyncBase(fakeStorage({ [L.WORKSPACE_KEY]: JSON.stringify({ ...ws, syncBase: [1] }) })), null);
+  assertEqual(L.loadSyncBase(fakeStorage({ [L.WORKSPACE_KEY]: '{bad' })), null);
+});
+
+test('exportWorkspace never includes the sync base', () => {
+  const storage = fakeStorage();
+  L.saveWorkspace(storage, syncWs(), L.toSyncItems(syncWs()));
+  assert(!L.exportWorkspace(L.loadWorkspace(storage), 0).includes('syncBase'));
+});
+
 // ---- report ----
 const failed = results.filter((r) => !r.ok);
 const summary = `${failed.length ? 'FAIL' : 'PASS'} ${failed.length ? failed.length : results.length}`;

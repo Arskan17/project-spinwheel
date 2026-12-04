@@ -367,9 +367,11 @@ export function loadWorkspace(storage) {
   return isEmptySection(old) ? ws : updateSection(ws, ws.activeId, old);
 }
 
-export function saveWorkspace(storage, ws) {
+// In the extension, `syncBase` (what browser sync held when this copy was
+// last in step with it) is saved alongside; see loadSyncBase.
+export function saveWorkspace(storage, ws, syncBase = null) {
   try {
-    storage.setItem(WORKSPACE_KEY, JSON.stringify(ws));
+    storage.setItem(WORKSPACE_KEY, JSON.stringify(syncBase ? { ...ws, syncBase } : ws));
     return true;
   } catch {
     return false;
@@ -440,6 +442,193 @@ export function mergeWorkspace(ws, incoming) {
     }
   }
   return { ws: { ...ws, sections }, added, addedSections, over };
+}
+
+// ---- Browser sync (extension only) ----
+// In the extension the workspace is also kept in chrome.storage.sync, which
+// allows ~100 KB in total, 8 KB per entry and 512 entries. Each section and
+// each project is its own small entry, so edits on two computers to
+// different projects merge, and the same project is last-write-wins:
+//   's:' + sectionId           → { n: name, o: order }
+//   'i:' + sectionId + ':' + id → wheel { n, o } or ticket { n, d: 0|1, t: pickedAt }
+// Ids are URI-encoded in keys, so an imported id with ':' can't collide.
+// Picking or ticking a project rewrites only its own entry. Which section is
+// on screen and the Spin/Swipe mode are per computer and not synced.
+
+export const SYNC_QUOTA_BYTES = 102400;
+export const SYNC_ITEM_BYTES = 8192;
+export const SYNC_MAX_KEYS = 512;
+export const RESTORED_SECTION_NAME = 'Restored section';
+
+const SEC = 's:';
+const ITEM = 'i:';
+const enc = encodeURIComponent;
+const sectionKey = (sid) => SEC + enc(sid);
+const itemKey = (sid, id) => `${ITEM}${enc(sid)}:${enc(id)}`;
+
+export const isSyncKey = (key) => typeof key === 'string' && (key.startsWith(SEC) || key.startsWith(ITEM));
+
+// Only our entries from everything chrome.storage.sync returned.
+export function syncItemsOnly(all) {
+  const items = {};
+  if (!isObj(all)) return items;
+  for (const [key, value] of Object.entries(all)) {
+    if (isSyncKey(key) && isObj(value)) items[key] = value;
+  }
+  return items;
+}
+
+// Workspace → entries. `prev` (what sync holds) keeps existing order numbers
+// where they still fit, so appending or removing one project doesn't rewrite
+// the others.
+export function toSyncItems(ws, prev = {}) {
+  const items = {};
+  const ordered = (keys) => {
+    let last = -1;
+    return keys.map((k) => {
+      const po = prev[k]?.o;
+      const o = Number.isInteger(po) && po > last && !('t' in prev[k]) ? po : last + 1;
+      last = o;
+      return o;
+    });
+  };
+  const secKeys = ws.sections.map((s) => sectionKey(s.id));
+  ordered(secKeys).forEach((o, i) => { items[secKeys[i]] = { n: ws.sections[i].name, o }; });
+  for (const s of ws.sections) {
+    const wheelKeys = s.wheel.map((p) => itemKey(s.id, p.id));
+    ordered(wheelKeys).forEach((o, i) => { items[wheelKeys[i]] = { n: s.wheel[i].name, o }; });
+    for (const p of s.pile) items[itemKey(s.id, p.id)] = { n: p.name, d: p.done ? 1 : 0, t: p.pickedAt };
+  }
+  return items;
+}
+
+const byOrder = (a, b) => a.o - b.o || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+// Entries → workspace, cleaned like a saved workspace. Projects whose section
+// entry is gone (deleted on one computer while edited on another) come back
+// in a "Restored section" instead of vanishing. Null when there's nothing.
+export function fromSyncItems(all, activeId = null) {
+  const metas = new Map();
+  const groups = new Map();
+  const group = (sid) => {
+    if (!groups.has(sid)) groups.set(sid, { wheel: [], pile: [] });
+    return groups.get(sid);
+  };
+  for (const [key, v] of Object.entries(syncItemsOnly(all))) {
+    try {
+      if (key.startsWith(SEC)) {
+        metas.set(decodeURIComponent(key.slice(SEC.length)), v);
+        continue;
+      }
+      const parts = key.slice(ITEM.length).split(':');
+      if (parts.length !== 2) continue;
+      const [sid, id] = parts.map(decodeURIComponent);
+      if ('t' in v) group(sid).pile.push({ id, name: v.n, done: v.d === 1 || v.d === true, pickedAt: v.t });
+      else group(sid).wheel.push({ id, name: v.n, o: Number.isFinite(v.o) ? v.o : Infinity });
+    } catch { /* a key that doesn't decode isn't ours */ }
+  }
+  const ids = new Set([...metas.keys(), ...groups.keys()]);
+  const sections = [...ids].map((id) => {
+    const meta = metas.get(id);
+    const g = groups.get(id) ?? { wheel: [], pile: [] };
+    return {
+      id,
+      o: meta && Number.isFinite(meta.o) ? meta.o : Infinity,
+      name: (meta && cleanName(meta.n)) || RESTORED_SECTION_NAME,
+      wheel: g.wheel.sort(byOrder).map(({ id: pid, name }) => ({ id: pid, name })),
+      pile: g.pile.sort((a, b) => b.pickedAt - a.pickedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    };
+  }).sort(byOrder);
+  return pickWorkspace({ sections, activeId });
+}
+
+// Compare entry fields, not JSON text: chrome.storage doesn't keep key order,
+// so a ticket written as { n, d, t } may read back as { d, n, t }.
+const SYNC_FIELDS = ['n', 'o', 'd', 't'];
+const sameEntry = (a, b) => (a === undefined || b === undefined
+  ? a === b
+  : isObj(a) && isObj(b) && SYNC_FIELDS.every((f) => (f in a) === (f in b) && a[f] === b[f]));
+
+// What to write to get from one set of entries to the next.
+export function syncChanges(prev, next) {
+  const set = {};
+  for (const [key, value] of Object.entries(next)) {
+    if (!sameEntry(prev[key], value)) set[key] = value;
+  }
+  const remove = Object.keys(prev).filter((key) => !(key in next));
+  return { set, remove };
+}
+
+export const sameSyncItems = (a, b) => {
+  const { set, remove } = syncChanges(a, b);
+  return !Object.keys(set).length && !remove.length;
+};
+
+// Three-way merge of entries. `base` is what sync held when this computer
+// last caught up, `desired` what this computer wants now, `remote` what
+// sync holds now. An entry this computer changed (or deleted) since `base`
+// keeps the local version; everything else follows `remote`.
+export function rebaseSync(desired, base, remote) {
+  const out = {};
+  for (const key of new Set([...Object.keys(desired), ...Object.keys(base), ...Object.keys(remote)])) {
+    const v = sameEntry(desired[key], base[key]) ? remote[key] : desired[key];
+    if (v !== undefined) out[key] = v;
+  }
+  return out;
+}
+
+// First start with sync, or later starts. With a saved `base` the local copy
+// and sync are merged entry by entry (local changes that never got synced
+// survive). Without one (first time on this computer), the local workspace
+// is merged in like Import → Merge, unless it's blank. Over-limit lists are
+// kept: nothing is dropped.
+export function joinSync(local, remote, base) {
+  if (isObj(base)) {
+    return fromSyncItems(rebaseSync(toSyncItems(local, base), base, remote), local.activeId) ?? local;
+  }
+  const remoteWs = fromSyncItems(remote, local.activeId);
+  if (!remoteWs) return local;
+  if (isBlankWorkspace(local)) return remoteWs;
+  return mergeWorkspace(remoteWs, local).ws;
+}
+
+const utf8 = (text) => new TextEncoder().encode(text).length;
+// Chrome measures key + JSON value in UTF-8. Count characters it may escape
+// (<, >, &, U+2028/9) as 6 bytes, so the estimate is never too low.
+const jsonBytes = (value) => utf8(JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, '\\u0000'));
+
+// How much of the sync quota a set of entries uses.
+export function syncUsage(items) {
+  let bytes = 0;
+  let biggest = 0;
+  const keys = Object.keys(items);
+  for (const key of keys) {
+    const size = utf8(key) + jsonBytes(items[key]);
+    bytes += size;
+    biggest = Math.max(biggest, size);
+  }
+  return { bytes, keys: keys.length, biggest };
+}
+
+// Why these entries can't be synced: 'keys', 'bytes', 'item', or null.
+export function syncProblem(items) {
+  const u = syncUsage(items);
+  if (u.keys > SYNC_MAX_KEYS) return 'keys';
+  if (u.bytes > SYNC_QUOTA_BYTES) return 'bytes';
+  if (u.biggest > SYNC_ITEM_BYTES) return 'item';
+  return null;
+}
+
+// The sync base is saved inside the workspace value (`syncBase`), in the
+// same write, so the local copy and the base it was made from always
+// match, whichever window saved last. Null when there is none.
+export function loadSyncBase(storage) {
+  try {
+    const data = JSON.parse(storage.getItem(WORKSPACE_KEY));
+    return isObj(data?.syncBase) && !Array.isArray(data.syncBase) ? syncItemsOnly(data.syncBase) : null;
+  } catch {
+    return null;
+  }
 }
 
 // ---- Swipe deck ----
