@@ -23,6 +23,24 @@ done** tickets.
 If you used the app before sections existed, your projects and tickets are in
 a section called **My projects**.
 
+## Limits: 32 per list
+
+Each section holds at most **32 projects on the wheel** and **32 tickets in
+Working on & done**. The two lists count separately, and every section has
+its own.
+
+- When the wheel is full, **Add** and **Back to wheel** say so; remove a
+  project to make room.
+- When Working on & done is full, a note above the wheel says so and
+  spinning or swiping right won't pick. Put tickets back on the wheel (and
+  remove them there if you're finished with them) to make room.
+- **Merge** and name-list imports that would push any list over 32 are
+  refused as a whole. The message names each section and list that wouldn't
+  fit, and nothing is changed or left out silently.
+- Data from before the limit that already has more than 32 is kept as it is,
+  including through **Replace** and a first import into an empty app. You
+  just can't add to that list until it's under 32 again.
+
 ## Fix a typo
 
 Every project can be renamed where it is, on the wheel or as a ticket:

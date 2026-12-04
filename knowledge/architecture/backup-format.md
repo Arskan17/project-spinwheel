@@ -3,7 +3,7 @@ type: Data Format
 title: Backup format and import rules
 description: The JSON backup files (v1 single wheel, v2 sections), name-list imports, and what Merge and Replace do.
 tags: [architecture, import, export, backup]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T14:25:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T12:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
   - { id: readme, resource: ../../README.md, title: README }
@@ -56,6 +56,16 @@ and `addedSections`.
 
 `mergeBackup` (inside one section): skips items whose id is already there and
 wheel names already on the wheel; the pile is re-sorted newest first.
+
+# The 32-item cap
+
+Since 2026-12-04 each list holds at most 32 (see [data model](/architecture/data-model.md)).
+
+| Import | Over the cap |
+|---|---|
+| Merge (v2 or v1) | Refused as a whole; status names every section and list (`“Work” would have 35 on the wheel; …`), nothing changes |
+| Name list | Refused as a whole if any name wouldn't fit |
+| Replace, or first import into a blank app | Loaded **as is**, even over 32: it's the user's existing data (e.g. the extension migration) |
 
 A file is treated as JSON if its name ends in `.json` or its text starts with `{`.
 

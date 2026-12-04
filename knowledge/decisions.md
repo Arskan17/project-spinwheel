@@ -3,10 +3,11 @@ type: Decision Record
 title: Design decisions
 description: Choices already made for the spinwheel and the reasons, so new sessions don't reopen them.
 tags: [decisions, design]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T12:00:00Z }
 sources:
   - { id: design, resource: ../docs/superpowers/specs/2026-11-21-spinwheel-design.md, title: Original design spec }
   - { id: sections-session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections implementation session }
+  - { id: cap-session, resource: "owner brief in session project-spinwheel-7 (2026-12-04)", title: Cap and extension sync session }
 ---
 
 # Stack
@@ -56,5 +57,29 @@ sources:
 - Two windows (side panel + tab) may show different sections; a storage event
   keeps each window on its own section if it still exists.
 
+# Item cap (2026-12-04)[^cap-session]
+
+- Owner decision: **at most 32 items per list per section**: the wheel and
+  Working on & done count separately. Same on the website and the extension.
+- Enforced on add, pick (spin and swipe right), Back to wheel, name-list
+  import and merge. Never drops data silently:
+  - Older data over 32 is kept; only growing that list is blocked, with a
+    message saying how many to remove.
+  - Merge and name lists that don't fit are refused **as a whole**, naming
+    each section and list. Partial imports were rejected: a half-done import
+    is harder to reason about than "nothing changed".
+  - Replace and a first import into a blank app load over-limit data as is,
+    so the extension migration (Export → Import) can't lose anything.
+- No ticket delete was added: Back to wheel + ✕ already frees a full pile.
+  A "clear done tickets" button is a possible follow-up.
+
+# Deferred: Spin/Swipe mode per computer (2026-12-04)[^cap-session]
+
+- Owner decision: the Spin/Swipe choice stays **per computer**
+  (`spinwheel:mode` in localStorage) and is **not synced**, even in the
+  extension. The owner will revisit this later; until then don't move it
+  into synced storage.
+
 [^design]: Original design spec
 [^sections-session]: Sections implementation session
+[^cap-session]: Cap and extension sync session

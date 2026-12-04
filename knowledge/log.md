@@ -1,5 +1,10 @@
 # Update log
 
+## 2026-12-04
+* **Update**: Owner decision: at most 32 items per list (wheel, Working on & done) per section, everywhere. New `MAX_ITEMS`, `isFull`, `listsOverCap` in `logic.js`, 11 tests; blocked actions and refused imports explain themselves. See [data model](/architecture/data-model.md), [backup format](/architecture/backup-format.md), [decisions](/decisions.md). Branch `ao/project-spinwheel-7/extension-sync`, local only.
+* **Decision**: Spin/Swipe mode stays per computer, not synced; deferred, the owner will revisit. See [decisions](/decisions.md).
+* **Finding**: Researched whether Brave Sync carries `chrome.storage.sync`; not established, so extension sync waits for the owner. See [Chrome sync](/features/chrome-sync.md).
+
 ## 2026-11-29
 * **Update**: Projects can be [renamed in place](/features/editing-names.md), on the wheel (✎) and on tickets (Edit). New `renameItem` in `logic.js`, 6 tests. PR #8 from `ao/project-spinwheel-6/edit-items`, not merged yet.
 * **Fix**: Review of PR #8: on touch, tapping another row's button while editing a name lost the tap (focus moves after pointerup, so the redraw ran before the click). The blur-save now always redraws in a later task; see [editing names](/features/editing-names.md).

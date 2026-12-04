@@ -3,7 +3,7 @@ type: Data Model
 title: Data model
 description: Shape of the workspace, sections, wheel items and tickets, and the rules each field follows.
 tags: [architecture, state, sections]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T12:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
 ---
@@ -40,6 +40,22 @@ unchanged name returns the same state object (since 2026-11-29).[^logic]
 | `pile` order | Newest pick first; merges re-sort by `pickedAt` |
 | `pickedAt` | ms timestamp, must be finite and within ±8.64e15 (else Intl date formatting throws) |
 | `done` | boolean |
+| `wheel` / `pile` length | At most `MAX_ITEMS` (32) **each, per section** (since 2026-12-04). Over-limit data from before is loaded and kept; only growing a full list is refused |
+
+# The 32-item cap (logic.js)
+
+| Function | Cap behaviour |
+|---|---|
+| `isFull(list)` | `list.length >= MAX_ITEMS` |
+| `addProject` | Error `'full'` (checked after `'empty'` and `'duplicate'`) |
+| `confirmPick`, `returnToWheel` | Return the **same** state when the target list is full; `app.js` checks first and explains |
+| `addNames` | Also returns `full`: names that didn't fit. `app.js` refuses the whole list when `full > 0` |
+| `listsOverCap(before, after)` | `['wheel', 'pile']` subset that ends over 32 **and** grew. Old over-limit lists that didn't grow pass |
+| `mergeBackup` | Also returns `over` (list names) |
+| `mergeWorkspace` | Also returns `over: [{ id, name, list, count }]` per section and list; the caller refuses the merge if not empty |
+
+Merges compute the full result and report; they never truncate. Refusing is
+the caller's job, so no item is ever dropped silently.
 
 # Section functions (logic.js)
 

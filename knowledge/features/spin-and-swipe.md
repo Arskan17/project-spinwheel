@@ -3,7 +3,7 @@ type: Feature
 title: Spin, swipe and tickets
 description: Picking a project by spinning the wheel or swiping cards, and the Working on & done pile it lands in.
 tags: [feature, wheel, swipe, tickets]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T12:35:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T12:00:00Z }
 sources:
   - { id: readme, resource: ../../README.md, title: README }
   - { id: logic, resource: ../../logic.js, title: logic.js }
@@ -27,7 +27,8 @@ sources:
 - A skipped card never comes straight back; when the deck runs out the whole
   wheel reshuffles; projects added mid-round join next round.[^readme]
 - Drag: accepted past 35 % of card width, or a flick (> 40 px, > 0.6 px/ms).
-- Mode is saved in `spinwheel:mode` and shared by all sections.
+- Mode is saved in `spinwheel:mode` and shared by all sections. It stays
+  **per computer** and is never synced (deferred decision, see [decisions](/decisions.md)).
 
 # Tickets (Working on & done)
 
@@ -35,6 +36,11 @@ sources:
 - Checkbox toggles `done` (struck through with a punched hole); **Back to
   wheel** returns it to the end of the wheel.
 - New tickets get the `arrive` animation (`arrivingId`).
+- **Cap (2026-12-04):** with 32 tickets, `#pick-note` above the wheel says
+  the list is full; Spin and swipe-right do nothing but announce it (the
+  card settles back). Back to wheel is refused into a full wheel, with the
+  message in `#add-error`. There's no ticket delete: make room with Back to
+  wheel, then ✕ on the wheel. See [data model](/architecture/data-model.md).
 
 [^readme]: README
 [^logic]: logic.js
