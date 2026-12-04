@@ -272,7 +272,7 @@ test('mergeBackup adds new items and skips known ones', () => {
 
 test('mergeBackup into empty state is the backup', () => {
   const s = sample();
-  assertEqual(L.mergeBackup(L.emptyState(), s), { state: s, added: 3 });
+  assertEqual(L.mergeBackup(L.emptyState(), s), { state: s, added: 3, over: [] });
 });
 
 test('parseNameList plain text: one per line', () => {
@@ -542,6 +542,108 @@ test('renameItem truncates to 60 like adding', () => {
   const s = withProjects('Bike');
   const r = L.renameItem(s, s.wheel[0].id, 'b'.repeat(80));
   assertEqual(r.state.wheel[0].name.length, 60);
+});
+
+// ---- Cap: 32 per list ----
+
+const many = (n, prefix = 'P') => Array.from({ length: n }, (_, i) => `${prefix}${i + 1}`);
+const fullWheel = (n = L.MAX_ITEMS) => withProjects(...many(n));
+const tickets = (n, prefix = 'T') => many(n, prefix)
+  .map((name, i) => ({ id: `${prefix}-${i}`, name, done: false, pickedAt: 1000 + i }));
+
+test('MAX_ITEMS is 32', () => {
+  assertEqual(L.MAX_ITEMS, 32);
+});
+
+test('addProject refuses a 33rd project with error full', () => {
+  const s = fullWheel();
+  assertEqual(s.wheel.length, 32);
+  const r = L.addProject(s, 'One more');
+  assertEqual(r.error, 'full');
+  assert(r.state === s, 'state unchanged');
+});
+
+test('addProject still reports duplicate before full', () => {
+  assertEqual(L.addProject(fullWheel(), 'p1').error, 'duplicate');
+});
+
+test('older data over the cap is kept but blocks adding', () => {
+  const over = { wheel: many(40).map((name, i) => ({ id: `w${i}`, name })), pile: [] };
+  const r = L.addProject(over, 'New');
+  assertEqual(r.error, 'full');
+  assertEqual(r.state.wheel.length, 40);
+  const storage = fakeStorage({ [L.WORKSPACE_KEY]: JSON.stringify({
+    sections: [{ id: 's', name: 'Old', ...over }], activeId: 's' }) });
+  assertEqual(L.loadWorkspace(storage).sections[0].wheel.length, 40, 'loading keeps all 40');
+});
+
+test('confirmPick does nothing when the pile is full', () => {
+  const s = { wheel: [{ id: 'a', name: 'A' }], pile: tickets(32) };
+  assert(L.confirmPick(s, 'a', 5) === s);
+  const ok = { wheel: s.wheel, pile: tickets(31) };
+  assertEqual(L.confirmPick(ok, 'a', 5).pile.length, 32);
+});
+
+test('returnToWheel does nothing when the wheel is full', () => {
+  const s = { ...fullWheel(), pile: tickets(1) };
+  assert(L.returnToWheel(s, 'T-0') === s);
+  const ok = { ...fullWheel(31), pile: tickets(1) };
+  assertEqual(L.returnToWheel(ok, 'T-0').wheel.length, 32);
+});
+
+test('addNames counts names that did not fit as full, not skipped', () => {
+  const r = L.addNames(fullWheel(30), ['A', 'B', 'C', 'p1', 'D']);
+  assertEqual(r.added, 2);
+  assertEqual(r.full, 2);
+  assertEqual(r.skipped, 1);
+  assertEqual(r.state.wheel.length, 32);
+});
+
+test('listsOverCap names only lists that grow past the cap', () => {
+  const at = (w, p) => ({ wheel: Array(w).fill(0), pile: Array(p).fill(0) });
+  assertEqual(L.listsOverCap(at(32, 32), at(32, 32)), []);
+  assertEqual(L.listsOverCap(at(30, 0), at(33, 0)), ['wheel']);
+  assertEqual(L.listsOverCap(at(0, 31), at(0, 34)), ['pile']);
+  assertEqual(L.listsOverCap(at(40, 0), at(40, 0)), [], 'old data that did not grow is fine');
+  assertEqual(L.listsOverCap(at(40, 0), at(39, 0)), []);
+  assertEqual(L.listsOverCap(undefined, at(33, 33)), ['wheel', 'pile'], 'a new section');
+});
+
+test('mergeBackup reports which lists the merge would push over', () => {
+  const mine = { ...fullWheel(30), pile: tickets(30) };
+  const inc = { wheel: many(3, 'X').map((name, i) => ({ id: `x${i}`, name })), pile: tickets(2, 'U') };
+  const r = L.mergeBackup(mine, inc);
+  assertEqual(r.over, ['wheel']);
+  assertEqual(r.state.wheel.length, 33, 'nothing dropped from the result');
+  assertEqual(L.mergeBackup(mine, { wheel: [], pile: tickets(2, 'U') }).over, []);
+});
+
+test('mergeWorkspace lists every section and list over the cap', () => {
+  const a = { id: 'a', name: 'Work', ...fullWheel(31), pile: [] };
+  const b = { id: 'b', name: 'Home', wheel: [], pile: tickets(32) };
+  const ws = { sections: [a, b], activeId: 'a' };
+  const incoming = { sections: [
+    { id: 'a2', name: 'work', wheel: many(2, 'N').map((name, i) => ({ id: `n${i}`, name })), pile: [] },
+    { id: 'b', name: 'Home', wheel: [], pile: tickets(1, 'V') },
+    { id: 'c', name: 'Big', wheel: many(33, 'B').map((name, i) => ({ id: `b${i}`, name })), pile: [] },
+    { id: 'd', name: 'Small', wheel: [{ id: 'q', name: 'Q' }], pile: [] },
+  ] };
+  const r = L.mergeWorkspace(ws, incoming);
+  assertEqual(r.over, [
+    { id: 'a', name: 'Work', list: 'wheel', count: 33 },
+    { id: 'b', name: 'Home', list: 'pile', count: 33 },
+    { id: 'c', name: 'Big', list: 'wheel', count: 33 },
+  ]);
+  assertEqual(L.mergeWorkspace(ws, { sections: [incoming.sections[3]] }).over, []);
+});
+
+test('the cap does not lose items in parsed backups over the limit', () => {
+  const text = JSON.stringify({ version: 2, sections: [
+    { id: 's', name: 'Old', wheel: many(40).map((name, i) => ({ id: `w${i}`, name })), pile: tickets(35) },
+  ] });
+  const parsed = L.parseAnyBackup(text);
+  assertEqual(parsed.ws.sections[0].wheel.length, 40);
+  assertEqual(parsed.ws.sections[0].pile.length, 35);
 });
 
 // ---- report ----

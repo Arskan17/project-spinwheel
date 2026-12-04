@@ -4,6 +4,10 @@
 
 export const STORAGE_KEY = 'spinwheel:v1';
 export const MAX_NAME_LENGTH = 60;
+// Each section's wheel and pile hold at most this many items each. Older data
+// over the limit is kept as it is; only growing a full list is refused.
+export const MAX_ITEMS = 32;
+export const isFull = (list) => list.length >= MAX_ITEMS;
 
 export function emptyState() {
   return { wheel: [], pile: [] };
@@ -22,6 +26,7 @@ export function addProject(state, name) {
   const clean = cleanName(name);
   if (!clean) return { state, error: 'empty' };
   if (state.wheel.some((p) => sameName(p.name, clean))) return { state, error: 'duplicate' };
+  if (isFull(state.wheel)) return { state, error: 'full' };
   return {
     state: { ...state, wheel: [...state.wheel, { id: newId(), name: clean }] },
     error: null,
@@ -34,7 +39,7 @@ export function removeProject(state, id) {
 
 export function confirmPick(state, id, now) {
   const item = state.wheel.find((p) => p.id === id);
-  if (!item) return state;
+  if (!item || isFull(state.pile)) return state;
   return {
     wheel: state.wheel.filter((p) => p.id !== id),
     pile: [{ id: item.id, name: item.name, done: false, pickedAt: now }, ...state.pile],
@@ -50,7 +55,7 @@ export function toggleDone(state, id) {
 
 export function returnToWheel(state, id) {
   const item = state.pile.find((p) => p.id === id);
-  if (!item) return state;
+  if (!item || isFull(state.wheel)) return state;
   return {
     wheel: [...state.wheel, { id: item.id, name: item.name }],
     pile: state.pile.filter((p) => p.id !== id),
@@ -178,7 +183,8 @@ export function mergeBackup(state, incoming) {
   const newPile = incoming.pile.filter((p) => !ids.has(p.id));
   const pile = [...state.pile, ...newPile].sort((a, b) => b.pickedAt - a.pickedAt);
   const added = wheel.length - state.wheel.length + newPile.length;
-  return { state: { wheel, pile }, added };
+  const next = { wheel, pile };
+  return { state: next, added, over: listsOverCap(state, next) };
 }
 
 // Header cells skipped at the top of a CSV (English and German).
@@ -207,15 +213,26 @@ export function parseNameList(text, { csv = false } = {}) {
   return names;
 }
 
-// Add names to the wheel with the same rules as typing them in.
+// Add names to the wheel with the same rules as typing them in. `full`
+// counts new names that didn't fit (the wheel hit MAX_ITEMS); callers should
+// refuse the whole list rather than drop them.
 export function addNames(state, names) {
   let next = state;
   let added = 0;
+  let full = 0;
   for (const name of names) {
     const r = addProject(next, name);
     if (!r.error) { next = r.state; added++; }
+    else if (r.error === 'full') full++;
   }
-  return { state: next, added, skipped: names.length - added };
+  return { state: next, added, skipped: names.length - added - full, full };
+}
+
+// Lists ('wheel', 'pile') that a change pushes over MAX_ITEMS. A list that
+// was already over the limit and didn't grow is fine (older data is kept).
+export function listsOverCap(before, after) {
+  return ['wheel', 'pile'].filter((list) => after[list].length > MAX_ITEMS
+    && after[list].length > (before?.[list]?.length ?? 0));
 }
 
 // ---- Sections ----
@@ -396,6 +413,8 @@ export function parseAnyBackup(text) {
 // Merge a backup with sections into the workspace. An incoming section joins
 // the section with the same id, or else the same name, through mergeBackup;
 // the rest come in as new sections. The active section stays the same.
+// `over` lists every { id, name, list, count } the merge would push over
+// MAX_ITEMS; callers should refuse the merge when it isn't empty.
 export function mergeWorkspace(ws, incoming) {
   let sections = [...ws.sections];
   let added = 0;
@@ -413,7 +432,14 @@ export function mergeWorkspace(ws, incoming) {
       addedSections++;
     }
   }
-  return { ws: { ...ws, sections }, added, addedSections };
+  const over = [];
+  for (const s of sections) {
+    const before = ws.sections.find((b) => b.id === s.id);
+    for (const list of listsOverCap(before, s)) {
+      over.push({ id: s.id, name: s.name, list, count: s[list].length });
+    }
+  }
+  return { ws: { ...ws, sections }, added, addedSections, over };
 }
 
 // ---- Swipe deck ----
