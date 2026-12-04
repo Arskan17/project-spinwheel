@@ -3,7 +3,7 @@ type: Decision Record
 title: Design decisions
 description: Choices already made for the spinwheel and the reasons, so new sessions don't reopen them.
 tags: [decisions, design]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T15:00:00Z }
 sources:
   - { id: design, resource: ../docs/superpowers/specs/2026-11-21-spinwheel-design.md, title: Original design spec }
   - { id: sections-session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections implementation session }
@@ -77,8 +77,33 @@ sources:
 
 - Owner decision: the Spin/Swipe choice stays **per computer**
   (`spinwheel:mode` in localStorage) and is **not synced**, even in the
-  extension. The owner will revisit this later; until then don't move it
-  into synced storage.
+  extension, which now syncs everything else. Status: **deferred**; the
+  owner will revisit it later. Until then don't move it into synced
+  storage.
+
+# Extension sync (2026-12-04)[^cap-session]
+
+- **Target is Brave**, built as for normal Chrome on `chrome.storage.sync`
+  (owner's option A). Brave may not sync it: unpacked ("locally
+  installed") extensions may be excluded, there are open sync bugs, and
+  **Extensions** must be ticked on every device. Recorded as a known risk
+  with sources in [extension sync](/features/chrome-sync.md#brave-risk).
+  Possible later fix: an **unlisted Chrome Web Store** listing. No Brave
+  test extension was built (owner's call).
+- **One entry per section and per project**, not per section or per list:
+  better merging (a pick and a tick on two computers can't lose a
+  project) at the cost of the 512-entry cap (~7 full sections).
+- **Full local copy always**, in localStorage, with the sync base saved in
+  the same value. Sync failures never touch local data; they show
+  **Not synced** in a banner and retry after 60 s.
+- **Local unsynced changes win** in the three-way merge; otherwise last
+  write wins per entry. A delete loses to a concurrent edit (Restored
+  section) rather than dropping the edit.
+- A blank install writes nothing to sync until there's data, so new
+  computers don't upload an empty "My projects".
+- No section limit was added; the 512-entry / 100 KB limits are documented
+  and over-quota is handled with the banner.
+- Active section stays per window; the website never syncs.
 
 [^design]: Original design spec
 [^sections-session]: Sections implementation session

@@ -4,8 +4,10 @@ A spinning wheel of your projects. Add projects, spin, and the wheel picks
 what you work on next. When you confirm a pick it leaves the wheel and becomes
 a ticket in **Working on & done**, where you can tick it off or put it back.
 
-Everything is saved in your browser (localStorage). It stays on that browser
-and device, and clearing the site's data wipes it.
+Everything is saved in your browser (localStorage). On the website it stays
+on that browser and device, and clearing the site's data wipes it. The
+browser extension also syncs between your computers, see
+[Sync between computers](#sync-between-computers-extension-only).
 
 ## Sections
 
@@ -114,7 +116,130 @@ After pulling changes, click the reload arrow on the extension's card in
 
 The extension keeps its own data, separate from the website. To bring your
 projects over, use **Export** on the website and **Import…** in the extension.
-Removing the extension deletes its data, so export first.
+Removing the extension deletes its data on that computer, so export first.
+
+It also runs in **Brave** and other Chromium browsers: use
+`brave://extensions` instead of `chrome://extensions`. If clicking the icon
+doesn't open a side panel, open
+`chrome-extension://eenecdadhengejemgbbkajeogdehcfbo/index.html?view=tab`
+in a tab instead.
+
+### Sync between computers (extension only)
+
+In the extension, your sections, projects and tickets are saved on the
+computer **and** in the browser's own sync storage (`chrome.storage.sync`),
+so they follow you to the other computers where the extension is installed.
+There's nothing to sign into in the extension itself. The website doesn't
+sync: it keeps its data in that browser only.
+
+What you need:
+
+1. Load the extension unpacked on each computer, as above. Browsers don't
+   copy unpacked extensions to your other computers, but once it's loaded
+   there, the data comes across. The manifest pins the extension's ID
+   (`eenecdadhengejemgbbkajeogdehcfbo`), so every copy counts as the same
+   extension and shares the same data.
+2. Turn on the browser's sync on every computer:
+   - **Chrome:** sign in, turn sync on, and under **Settings → You and Google
+     → Sync and Google services → Manage what you sync** keep
+     **Extensions** ticked.
+   - **Brave:** **Settings → Sync**, start a sync chain on one computer and
+     join it from the others with the sync code. Then, **on each computer**,
+     open **Manage your synced devices** and tick **Extensions** (Brave only
+     syncs Bookmarks by default, and the choice isn't shared between
+     devices).
+
+Which section is on screen and the Spin/Swipe choice stay per computer.
+
+**Brave: known risk.** Brave's sync isn't documented to carry extension
+data, and it may not work for this extension. What we found (December 2026):
+
+- Brave Sync has an "Extension settings" data type, which is what this uses,
+  and Brave's own tests of it passed in 2020
+  ([test plan](https://github.com/brave/qa-resources/issues/172),
+  [#4094](https://github.com/brave/brave-browser/issues/4094)).
+- Brave staff said in 2021 that "locally installed extensions cannot be
+  Synced" ([forum](https://community.brave.app/t/sync-not-syncing-extensions-and-extension-settings/313353)).
+  This extension is loaded unpacked, so that may include it.
+- Open bug reports: the "Extension settings" type failing with "Backend
+  failed to download and configure type"
+  ([#46983](https://github.com/brave/brave-browser/issues/46983)), and
+  extensions never syncing on a newly added device until **History** (and
+  sometimes **Open tabs**) sync is turned off
+  ([#38101](https://github.com/brave/brave-browser/issues/38101)).
+- Data types have to be ticked on every device
+  ([#11777](https://github.com/brave/brave-browser/issues/11777)).
+
+To check: open `brave://sync-internals` and look for **Extension settings**
+in the type list; it should be running and its entry count should go up
+after a change. If sync doesn't carry the data, everything still works and
+saves on each computer; move data with **Export** and **Import…**. A possible
+later fix is publishing the extension as an *unlisted* Chrome Web Store
+item, so it's no longer a locally installed one.
+
+#### Limits
+
+Browser sync holds about 100 KB and 512 entries per extension. Each section
+is one entry and each project or ticket is one more.
+
+| What | Limit |
+|---|---|
+| Projects on one wheel | 32 (everywhere, see [Limits](#limits-32-per-list)) |
+| Tickets in one section | 32 |
+| Name length | 60 characters (projects and sections) |
+| Everything together | 512 entries: one per section plus one per project or ticket. That's about **7 full sections** (32 + 32 each), or many more half-empty ones |
+| Size | About 100 KB. With long names in non-Latin scripts (e.g. 60 Chinese characters each) that's about 5 full sections |
+
+If a change doesn't fit, or the browser refuses it (it allows about 120
+changes a minute), a **Not synced** message appears at the top. Everything
+is still saved on that computer, nothing is thrown away, and it syncs again
+once there's room (remove old tickets or a section) or a minute has passed.
+
+#### Changes on two computers at once
+
+Usually a change shows up on your other computers within seconds. If two
+computers change things before they've caught up with each other (one was
+offline, say):
+
+- **Different projects or sections:** both changes are kept.
+- **The same project** (renamed on both, or ticked done on one and put back
+  on the wheel on the other): the change saved last wins, everywhere. A
+  project is never lost between the wheel and the tickets.
+- **The same section renamed on both:** the name saved last wins.
+- **New sections with the same name on both:** both are kept; one is shown
+  as "Name 2".
+- **The same project name added on both:** it shows once.
+- **A section deleted on one while the other changed projects in it:** the
+  changed projects come back in a section called **Restored section**
+  (rename or delete it). Projects that weren't touched stay deleted.
+- **Order:** new projects go to the end of the wheel; if two computers add
+  at the same moment, both see the same order. Tickets are always newest
+  first. There's no manual reordering.
+- A change that arrives while the wheel spins or a card flies is applied
+  once you've closed the result.
+
+#### Moving to the syncing version
+
+The syncing version has a fixed extension ID. Your current install has a
+different one, so the browser treats the new version as a different
+extension and can't see the old data. Bring it across **once**:
+
+1. **In the current extension, click Export.** A file
+   `spinwheel-YYYY-MM-DD.json` is downloaded. Check it's there and not
+   empty. Do this on every computer that has data you want to keep.
+2. **Update the folder** (`git pull`, or download and unpack the new ZIP).
+3. Open `brave://extensions` (or `chrome://extensions`). **Remove** the old
+   Project spinwheel card (this deletes the old data, so only after step 1),
+   then click **Load unpacked** and pick the folder again. Check the card
+   shows the ID `eenecdadhengejemgbbkajeogdehcfbo`. Pin it again.
+4. On **one** computer, open the extension and click **Import…** with the
+   file from step 1. In an empty app it loads straight away.
+5. On your other computers, do steps 2–3, turn on sync (see above), and
+   **wait** for the data to appear before importing anything. If one of
+   them had its own data, import its file there with **Merge**: sections
+   with the same name are joined, nothing is overwritten.
+
+Keep the exported files until you've seen your data on every computer.
 
 ## Use it on GitHub Pages
 
@@ -158,10 +283,10 @@ The logic in `logic.js` (list changes, sections, storage, spin maths, swipe deck
 |---|---|
 | `index.html` | Page markup |
 | `style.css` | Look and layout |
-| `app.js` | Sections, wheel drawing, spin animation, swipe deck, buttons, saving, export and import |
-| `logic.js` | Pure state and sections, spin maths, swipe-deck shuffling and backup/name-list parsing, no DOM |
+| `app.js` | Sections, wheel drawing, spin animation, swipe deck, buttons, saving, browser sync (extension), export and import |
+| `logic.js` | Pure state and sections, the 32-item cap, sync entries and merging, spin maths, swipe-deck shuffling and backup/name-list parsing, no DOM |
 | `tests.js`, `tests.html` | Tests for `logic.js` |
-| `manifest.json` | Chrome extension manifest (side panel) |
+| `manifest.json` | Extension manifest (side panel, `storage` permission, pinned ID via `key`) |
 | `background.js` | Extension service worker: the toolbar icon opens the side panel |
 | `icons/` | Wheel icon as SVG, plus the PNG sizes the extension needs |
 | `fonts/` | Bundled Bricolage Grotesque and its license (`OFL.txt`) |

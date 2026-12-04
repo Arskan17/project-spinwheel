@@ -3,7 +3,7 @@ type: Data Model
 title: Data model
 description: Shape of the workspace, sections, wheel items and tickets, and the rules each field follows.
 tags: [architecture, state, sections]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T15:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
 ---
@@ -56,6 +56,22 @@ unchanged name returns the same state object (since 2026-11-29).[^logic]
 
 Merges compute the full result and report; they never truncate. Refusing is
 the caller's job, so no item is ever dropped silently.
+
+# Sync functions (logic.js, 2026-12-04)
+
+Entry layout and behaviour: [extension sync](/features/chrome-sync.md).
+
+| Function | Does |
+|---|---|
+| `toSyncItems(ws, prev)` | Workspace → `{ 's:<sid>': {n,o}, 'i:<sid>:<id>': {n,o} or {n,d,t} }`, keeping `prev` order numbers |
+| `fromSyncItems(items, activeId)` | Entries → cleaned workspace (via `pickWorkspace`); orphan projects go to "Restored section"; null if empty |
+| `syncItemsOnly(all)` | Our entries only (`s:` / `i:` keys, object values) |
+| `syncChanges(prev, next)` | `{ set, remove }`, comparing fields `n o d t`, not JSON text |
+| `sameSyncItems(a, b)` | No changes between them |
+| `rebaseSync(desired, base, remote)` | Three-way merge: entries changed locally since `base` keep the local value, the rest follow `remote` |
+| `joinSync(local, remote, base)` | Start-up merge: rebase with a base; first time Merge-like; blank local takes remote |
+| `syncUsage(items)`, `syncProblem(items)` | Conservative bytes/entries; `'keys'`, `'bytes'`, `'item'` or null |
+| `saveWorkspace(storage, ws, syncBase)`, `loadSyncBase(storage)` | Base stored inside `spinwheel:v2` |
 
 # Section functions (logic.js)
 

@@ -1,6 +1,10 @@
 # Update log
 
 ## 2026-12-04
+* **Update**: [Extension sync](/features/chrome-sync.md) rebuilt for sections on the same branch (owner chose option A: build as for Chrome, record the Brave risk). One `chrome.storage.sync` entry per section and per project, full local copy always, three-way merge, Restored section for delete-vs-edit, Not synced banner. Manifest gets PR #5's `key` and `storage`. 20 sync tests; headless checks with a stand-in sync. Local commits only.
+* **Fix**: Found in the headless check: a blank install uploaded an empty "My projects" before the real data arrived; it now writes nothing until there's data.
+* **Fix**: Found in the headless check: a second window took the other's workspace without its sync base and deleted a just-synced project; the base is now saved inside `spinwheel:v2`. See [storage](/architecture/storage.md).
+* **Decision**: Brave sync risk recorded in [decisions](/decisions.md) and the README; unlisted Chrome Web Store listing noted as a possible later fix.
 * **Update**: Owner decision: at most 32 items per list (wheel, Working on & done) per section, everywhere. New `MAX_ITEMS`, `isFull`, `listsOverCap` in `logic.js`, 11 tests; blocked actions and refused imports explain themselves. See [data model](/architecture/data-model.md), [backup format](/architecture/backup-format.md), [decisions](/decisions.md). Branch `ao/project-spinwheel-7/extension-sync`, local only.
 * **Decision**: Spin/Swipe mode stays per computer, not synced; deferred, the owner will revisit. See [decisions](/decisions.md).
 * **Finding**: Researched whether Brave Sync carries `chrome.storage.sync`; not established, so extension sync waits for the owner. See [Chrome sync](/features/chrome-sync.md).

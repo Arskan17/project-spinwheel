@@ -3,7 +3,7 @@ type: Playbook
 title: Headless browser checks
 description: Driving the spinwheel in user-local headless Chromium (Playwright) for UI checks and screenshots, and the traps already hit.
 tags: [workflow, testing, playwright]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T15:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T15:00:00Z }
 sources:
   - { id: hc-readme, resource: ~/.local/share/headless-chromium/README.md, title: Headless Chromium setup notes }
   - { id: session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections session }
@@ -39,6 +39,27 @@ Keep scripts and screenshots in `/tmp`, then read the PNGs to look at them.
 - Touch: `browser.newContext({ hasTouch: true, isMobile: true })` and
   `page.tap(selector)`. Tap events differ from mouse (focus moves after
   `pointerup`), so test taps separately from `page.click`.
+
+# Stand-in for chrome.storage.sync
+
+The extension's sync can be checked on the plain web server: define
+`window.chrome.storage.sync` (`get`, `set`, `remove`) and
+`chrome.storage.onChanged.addListener` in `page.addInitScript`, forwarding
+calls to Node with `page.exposeFunction`. Model each "computer" as its own
+browser context with its own store, plus a shared server map; `set`/`remove`
+change the local store, fire `onChanged` to that computer's pages, then push
+to the server and pull into the other online computers (last write wins per
+key, `onChanged` with the changed keys). An `online` flag queues pushes for
+offline tests; throw on 8 KB / 100 KB / 512 limits like Chrome; a
+`failNext` flag simulates a rate-limit refusal. The 2026-12-04 script lived
+at `/tmp/sw7/sync.mjs`.
+
+- A new computer should start with the server's data (what Chrome has after
+  downloading sync); test the "data arrives late" case separately with an
+  empty store.
+- Pages in one context share `reducedMotion` from `newContext`; use
+  `page.emulateMedia({ reducedMotion: 'no-preference' })` before `goto` for
+  a page that must really spin.
 
 # Traps already hit[^session]
 
