@@ -3,7 +3,7 @@ type: Decision Record
 title: Design decisions
 description: Choices already made for the spinwheel and the reasons, so new sessions don't reopen them.
 tags: [decisions, design]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T15:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T12:00:00Z }
 sources:
   - { id: design, resource: ../docs/superpowers/specs/2026-11-21-spinwheel-design.md, title: Original design spec }
   - { id: sections-session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections implementation session }
@@ -65,9 +65,9 @@ sources:
   import and merge. Never drops data silently:
   - Older data over 32 is kept; only growing that list is blocked, with a
     message saying how many to remove.
-  - Merge and name lists that don't fit are refused **as a whole**, naming
-    each section and list. Partial imports were rejected: a half-done import
-    is harder to reason about than "nothing changed".
+  - Merge and name lists that don't fit were first refused as a whole
+    (2026-12-04); since 2026-12-05 they offer Import what fits or Cancel
+    (see below).
   - Replace and a first import into a blank app load over-limit data as is,
     so the extension migration (Export → Import) can't lose anything.
 - No ticket delete was added: Back to wheel + ✕ already frees a full pile.
@@ -101,9 +101,28 @@ sources:
   section) rather than dropping the edit.
 - A blank install writes nothing to sync until there's data, so new
   computers don't upload an empty "My projects".
-- No section limit was added; the 512-entry / 100 KB limits are documented
-  and over-quota is handled with the banner.
+- At first no section limit was added; on 2026-12-05 the owner capped
+  sections at 7 so the entry cap always fits (see below).
 - Active section stays per window; the website never syncs.
+
+# Section cap and import choices (2026-12-05)[^cap-session]
+
+- Owner decision: **at most 7 sections**, website and extension. Reason:
+  each section needs 1 sync entry plus up to 64 item entries; 7 × 65 = 455
+  ≤ 512, 8 × 65 = 520 > 512. "New section" is greyed out (focusable,
+  explained) at 7. Older data with more is kept; only adding is blocked.
+- Allowing 8+ sections is on the [roadmap](/roadmap.md): it needs another
+  sync layout, trading per-project merging for last-write-wins per section.
+- A merge past 7 sections opens a **planner** per incoming section (merge
+  into / replace / add as new / skip) instead of refusing. Replace keeps
+  the existing section's name and id. Two replacements of one section are
+  blocked; two merges into one are fine.
+- Lists past 32 on import: **Import what fits** (fill to 32 in file order,
+  then list what was left out, with Copy) or **Cancel**. This replaces the
+  2026-12-04 "refuse the whole import" rule. Duplicates never count.
+  Choosing items one by one is on the [roadmap](/roadmap.md).
+- Replace and a first import into a blank app still load the file as is
+  (migration safety).
 
 [^design]: Original design spec
 [^sections-session]: Sections implementation session

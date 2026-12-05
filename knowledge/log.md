@@ -1,5 +1,10 @@
 # Update log
 
+## 2026-12-05
+* **Update**: Owner decision: at most **7 sections** (7 × 65 sync entries ≤ 512). New section greyed out with a hint at 7; older data with more kept. See [sections](/features/sections.md), [decisions](/decisions.md).
+* **Update**: A merge past 7 sections opens a per-section planner (merge into / replace / add as new / skip, live "N of 7"). Lists past 32 on import now offer **Import what fits** (with a report of what was left out and Copy) or Cancel, also for name lists. New `defaultImportPlan`, `checkImportPlan`, `applyImportPlan`, `fit` option; 13 tests. See [backup format](/architecture/backup-format.md).
+* **Creation**: [Roadmap](/roadmap.md) for future and deferred work (8+ sections, picking items on import, mode sync, Web Store route, clear done).
+
 ## 2026-12-04
 * **Update**: [Extension sync](/features/chrome-sync.md) rebuilt for sections on the same branch (owner chose option A: build as for Chrome, record the Brave risk). One `chrome.storage.sync` entry per section and per project, full local copy always, three-way merge, Restored section for delete-vs-edit, Not synced banner. Manifest gets PR #5's `key` and `storage`. 20 sync tests; headless checks with a stand-in sync. Local commits only.
 * **Fix**: Found in the headless check: a blank install uploaded an empty "My projects" before the real data arrived; it now writes nothing until there's data.

@@ -4,7 +4,7 @@ title: Extension sync
 description: The extension keeps its full local copy and syncs sections and projects across computers through chrome.storage.sync, one entry per section and per project.
 tags: [feature, chrome, brave, sync, extension]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T15:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T12:00:00Z }
 verified: { by: process:headless-chromium-check-with-fake-storage-sync, at: 2026-12-04T15:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
@@ -72,8 +72,17 @@ Per project costs entries (512 cap) but merges far better.
 | 60-char "ä" names | 13.9 KB | 7 |
 | 60-char CJK names | 17.7 KB | 5 (bytes) |
 
-So: **512 entries = sections + projects + tickets**, about 7 full sections;
-name length stays 60. Biggest single entry is well under 1 KB, so the 8 KB
+So: **512 entries = sections + projects + tickets**. Since 2026-12-05 the
+app allows **at most 7 sections** (owner decision), so the 32 + 32 + 7 limits
+always fit the entry cap (7 × 65 = 455); only older data with more than 7
+sections, or very long non-Latin names (bytes), can still go over, and that
+shows the Not synced banner. Name length stays 60.
+
+**Roadmap: 8+ sections.** Capped at 7 for now. Allowing more needs a
+different layout, e.g. one entry per section holding its lists, with the
+tradeoff that same-section edits on two computers become last-write-wins
+per section (a pick on one and a tick on the other could lose a project).
+See [roadmap](/roadmap.md). Biggest single entry is well under 1 KB, so the 8 KB
 per-entry limit never binds. `syncUsage` over-estimates on purpose: `<`,
 `>`, `&`, U+2028/9 count as 6 bytes (Chromium's JSON writer may escape
 them).

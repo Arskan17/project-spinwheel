@@ -3,7 +3,7 @@ type: Playbook
 title: Headless browser checks
 description: Driving the spinwheel in user-local headless Chromium (Playwright) for UI checks and screenshots, and the traps already hit.
 tags: [workflow, testing, playwright]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T15:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T12:00:00Z }
 sources:
   - { id: hc-readme, resource: ~/.local/share/headless-chromium/README.md, title: Headless Chromium setup notes }
   - { id: session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections session }
@@ -68,6 +68,13 @@ at `/tmp/sw7/sync.mjs`.
 - Dialog `close` handlers run async; reading the DOM right after clicking a
   dialog button can see the old state. Wait for the change first.
 - Screenshots right after `showModal()` catch the pop-in animation half way.
+- Playwright won't click an `aria-disabled="true"` button (e.g. New section
+  at 7 sections); use `page.click(sel, { force: true })` to test that the
+  click does nothing.
+- Count changes after a dialog button (e.g. delete section) need a
+  `waitForFunction`, same as the dialog-close trap above.
+- `navigator.clipboard` is missing on plain `http://`; the Copy list button
+  then selects the text instead, so check the status text, not the clipboard.
 
 [^hc-readme]: Headless Chromium setup notes
 [^session]: Sections session

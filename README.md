@@ -17,7 +17,8 @@ done** tickets.
 
 - The sections are listed on the left (on narrow screens and in the Chrome
   side panel, as a row of pills above the wheel). Click one to jump to it.
-- **+ New section** creates one and switches to it.
+- **+ New section** creates one and switches to it. You can have up to
+  **7 sections**; at 7 the button is greyed out and says so.
 - **Rename** and **Delete** next to the section's title act on the section
   you're in. Deleting takes its projects and tickets with it, and the last
   section can't be deleted.
@@ -25,23 +26,34 @@ done** tickets.
 If you used the app before sections existed, your projects and tickets are in
 a section called **My projects**.
 
-## Limits: 32 per list
+## Limits: 7 sections, 32 per list
 
-Each section holds at most **32 projects on the wheel** and **32 tickets in
-Working on & done**. The two lists count separately, and every section has
-its own.
+You can have up to **7 sections**, and each section holds at most **32
+projects on the wheel** and **32 tickets in Working on & done**. The two
+lists count separately, and every section has its own. The same limits apply
+on the website and in the extension; they're what browser sync can hold
+(see [Limits](#limits) under sync).
+
+- At 7 sections, **+ New section** is greyed out with a note. Delete a
+  section to make room.
 
 - When the wheel is full, **Add** and **Back to wheel** say so; remove a
   project to make room.
 - When Working on & done is full, a note above the wheel says so and
   spinning or swiping right won't pick. Put tickets back on the wheel (and
   remove them there if you're finished with them) to make room.
-- **Merge** and name-list imports that would push any list over 32 are
-  refused as a whole. The message names each section and list that wouldn't
-  fit, and nothing is changed or left out silently.
-- Data from before the limit that already has more than 32 is kept as it is,
-  including through **Replace** and a first import into an empty app. You
-  just can't add to that list until it's under 32 again.
+- If a **Merge** or a name list would push a list over 32, the app says which
+  section and list, and offers:
+  - **Import what fits**: new projects are added until each list holds 32;
+    the rest is left out and listed afterwards, by section and list, with a
+    **Copy list** button. Projects that are already there don't count.
+  - **Cancel**: nothing changes.
+- If a **Merge** would take you past 7 sections, you choose where each
+  section in the file goes (see [Backup and import](#backup-and-import)).
+- Data from before the limits with more than 7 sections or more than 32 in a
+  list is kept as it is, including through **Replace** and a first import
+  into an empty app. You just can't add to it until it's under the limit
+  again.
 
 ## Fix a typo
 
@@ -84,12 +96,21 @@ Under **Backup & import**:
       earlier export); the others come in as new sections. Inside a section it
       skips anything that's already there (same project from an earlier
       export, or a name already on the wheel).
+      - If that would make more than 7 sections, a list of the file's
+        sections appears with a counter ("5 of 7 sections"). For each one,
+        choose **Merge into** one of yours, **Replace** one of yours (it keeps
+        its name; its projects and tickets are swapped for the file's), **Add
+        as a new section**, or **Skip**. Matching names start as Merge.
+        **Import** works once it fits; **Cancel** (or Esc) changes nothing.
+      - Lists that would go over 32 offer **Import what fits** or **Cancel**,
+        as above.
     - **Replace** swaps all your sections for the ones in the file.
   - **An older backup from before sections.** Merge and Replace then apply
     only to the section you're in; the others stay as they are.
   - **A list of names (`.txt` or `.csv`).** Each line becomes a project on the
     wheel of the section you're in, with the same rules as typing it in:
-    trimmed, at most 60 characters, no duplicates.
+    trimmed, at most 60 characters, no duplicates. If the wheel would go over
+    32, you get **Import what fits** or **Cancel**.
     - A `.txt` uses the whole line, commas included.
     - A `.csv` uses the first column. Comma, semicolon and tab delimiters and
       quoted values all work, and a header row named `Name`, `Project` or
@@ -184,10 +205,11 @@ is one entry and each project or ticket is one more.
 
 | What | Limit |
 |---|---|
-| Projects on one wheel | 32 (everywhere, see [Limits](#limits-32-per-list)) |
+| Sections | 7 (everywhere, see [Limits](#limits-7-sections-32-per-list)) |
+| Projects on one wheel | 32 |
 | Tickets in one section | 32 |
 | Name length | 60 characters (projects and sections) |
-| Everything together | 512 entries: one per section plus one per project or ticket. That's about **7 full sections** (32 + 32 each), or many more half-empty ones |
+| Everything together | 512 entries: one per section plus one per project or ticket. 7 full sections (32 + 32 each) need 455, so the limits above always fit; only older data with more than 7 sections can go over |
 | Size | About 100 KB. With long names in non-Latin scripts (e.g. 60 Chinese characters each) that's about 5 full sections |
 
 If a change doesn't fit, or the browser refuses it (it allows about 120

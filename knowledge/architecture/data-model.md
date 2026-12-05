@@ -3,7 +3,7 @@ type: Data Model
 title: Data model
 description: Shape of the workspace, sections, wheel items and tickets, and the rules each field follows.
 tags: [architecture, state, sections]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T15:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T12:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
 ---
@@ -41,6 +41,7 @@ unchanged name returns the same state object (since 2026-11-29).[^logic]
 | `pickedAt` | ms timestamp, must be finite and within ±8.64e15 (else Intl date formatting throws) |
 | `done` | boolean |
 | `wheel` / `pile` length | At most `MAX_ITEMS` (32) **each, per section** (since 2026-12-04). Over-limit data from before is loaded and kept; only growing a full list is refused |
+| `sections` length | At most `MAX_SECTIONS` (7) (since 2026-12-05): 7 × (1 + 64) = 455 sync entries ≤ 512. `addSection` → error `'full'`; `sectionsFull(ws)`. More from older data is kept |
 
 # The 32-item cap (logic.js)
 
@@ -49,13 +50,15 @@ unchanged name returns the same state object (since 2026-11-29).[^logic]
 | `isFull(list)` | `list.length >= MAX_ITEMS` |
 | `addProject` | Error `'full'` (checked after `'empty'` and `'duplicate'`) |
 | `confirmPick`, `returnToWheel` | Return the **same** state when the target list is full; `app.js` checks first and explains |
-| `addNames` | Also returns `full`: names that didn't fit. `app.js` refuses the whole list when `full > 0` |
+| `addNames` | Also returns `full` and `fullNames`: names that didn't fit (`app.js` offers Import what fits) |
 | `listsOverCap(before, after)` | `['wheel', 'pile']` subset that ends over 32 **and** grew. Old over-limit lists that didn't grow pass |
-| `mergeBackup` | Also returns `over` (list names) |
-| `mergeWorkspace` | Also returns `over: [{ id, name, list, count }]` per section and list; the caller refuses the merge if not empty |
+| `mergeBackup(state, inc, { fit })` | Also returns `over` (list names) and `skipped` `{ wheel, pile }` (names left out with `fit`) |
+| `mergeWorkspace(ws, inc, { fit })` | `applyImportPlan` with `defaultImportPlan`; returns `over: [{ id, name, list, count }]` and `skipped: [{ name, list, names }]` |
+| `defaultImportPlan`, `checkImportPlan`, `applyImportPlan` | Per-section import plans; see [backup format](/architecture/backup-format.md) |
 
-Merges compute the full result and report; they never truncate. Refusing is
-the caller's job, so no item is ever dropped silently.
+Merges compute the full result and report. Without `fit` they never
+truncate; with `fit` they stop at 32 and list every name left out, so no
+item is ever dropped silently.
 
 # Sync functions (logic.js, 2026-12-04)
 
