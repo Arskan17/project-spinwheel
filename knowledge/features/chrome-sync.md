@@ -4,7 +4,7 @@ title: Extension sync
 description: The extension keeps its full local copy and syncs sections and projects across computers through chrome.storage.sync, one entry per section and per project.
 tags: [feature, chrome, brave, sync, extension]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T14:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T16:00:00Z }
 verified: { by: process:headless-chromium-check-with-fake-storage-sync, at: 2026-12-04T15:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
@@ -114,6 +114,13 @@ them).
   takes the other's workspace **and its `syncBase`** together. Taking only
   the workspace made an older copy look like local deletions and removed a
   just-synced project (caught in the headless check).
+- **Never save an unchanged copy.** The saved value carries the window's own
+  `activeId`, so every save fires a `storage` event in the other window.
+  `joinWith` saves only on the first join, when the result changed, or when
+  the sync base changed; the `storage` handler returns early when only the
+  other window's section differs, and redraws / refreshes only for what
+  changed. Before this, panel and tab on different sections saved and
+  redrew ~200 times in 2.5 s after one change, forever (PR #9 review).
 - **Failures**: `Not synced: …` in the save note **and** a banner at the
   top (`#sync-warn`, `role="alert"`), visible in the side panel. A refused
   write sets a 60 s back-off (no instant retry loop under rate limits); the

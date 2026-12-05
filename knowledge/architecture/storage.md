@@ -3,7 +3,7 @@ type: Reference
 title: Storage
 description: localStorage keys and browser-sync entries the app uses, how old saves migrate, and how windows and computers stay in step.
 tags: [architecture, storage, migration]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T15:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T16:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
   - { id: app, resource: ../../app.js, title: app.js }
@@ -45,7 +45,10 @@ for the `storage` event on `spinwheel:v2`, reloads, and keeps its own
 `activeId` if that section still exists. Ignored while that window is spinning.[^app]
 In the extension it also takes the other window's `syncBase` and then
 catches up from sync; taking the workspace without its base made an older
-copy look like deletions (2026-12-04).
+copy look like deletions (2026-12-04). It does nothing when only the other
+window's `activeId` differs, and nothing in the save path may write an
+unchanged copy: each window saves its own `activeId`, so that would bounce
+`storage` events between two windows forever (PR #9 review, 2026-12-05).
 
 # Other computers
 

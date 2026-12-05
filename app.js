@@ -167,9 +167,11 @@ function syncOk() {
 // section before the data from your other computers arrives.
 // Returns false (not joined), 'same' or 'changed'.
 function joinWith(remote) {
+  const wasJoined = joined;
   const base = joined ? synced : loadSyncBase(storage);
   if (!base && isBlankWorkspace(ws) && !Object.keys(remote).length) return false;
   const next = joinSync(ws, remote, base);
+  const baseSame = wasJoined && sameSyncItems(synced, remote);
   joined = true;
   synced = remote;
   const same = sameSyncItems(toSyncItems(ws), toSyncItems(next)) && next.activeId === ws.activeId;
@@ -178,7 +180,11 @@ function joinWith(remote) {
     ws = next;
     state = activeSection(ws);
   }
-  saveLocal();
+  // Save only when something changed. The saved value carries this window's
+  // activeId, so saving an unchanged copy would still fire a storage event
+  // in another window on another section, which refreshes and saves its
+  // own activeId back: an endless loop (PR #9 review).
+  if (!same || !baseSame) saveLocal();
   return same ? 'same' : 'changed';
 }
 
@@ -1442,20 +1448,22 @@ window.addEventListener('storage', (e) => {
   if (e.key !== WORKSPACE_KEY || spinning) return;
   // Each window keeps showing its own section if it still exists.
   const fresh = selectSection(loadWorkspace(storage), ws.activeId);
+  // In the extension the other window saved the sync base its copy matches;
+  // take both, or its older copy would look like local deletions here.
+  const base = syncArea ? loadSyncBase(storage) : null;
+  const sameData = sameSyncItems(toSyncItems(ws), toSyncItems(fresh)) && fresh.activeId === ws.activeId;
+  const sameBase = !base || (joined && sameSyncItems(synced, base));
+  // The other window only changed which section it shows: nothing to do.
+  if (sameData && sameBase) return;
   if (fresh.activeId !== ws.activeId) resetView();
   ws = fresh;
   state = activeSection(ws);
-  // In the extension the other window saved the sync base its copy matches;
-  // take both, or its older copy would look like local deletions here.
-  if (syncArea) {
-    const base = loadSyncBase(storage);
-    if (base) {
-      synced = base;
-      joined = true;
-    }
+  if (base) {
+    synced = base;
+    joined = true;
   }
-  render();
-  if (syncArea) refreshFromSync();
+  if (!sameData) render();
+  if (syncArea && !sameBase) refreshFromSync();
 });
 
 new ResizeObserver(resizeCanvas).observe(el.wheel);

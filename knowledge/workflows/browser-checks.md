@@ -3,7 +3,7 @@ type: Playbook
 title: Headless browser checks
 description: Driving the spinwheel in user-local headless Chromium (Playwright) for UI checks and screenshots, and the traps already hit.
 tags: [workflow, testing, playwright]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T16:00:00Z }
 sources:
   - { id: hc-readme, resource: ~/.local/share/headless-chromium/README.md, title: Headless Chromium setup notes }
   - { id: session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections session }
@@ -60,6 +60,15 @@ at `/tmp/sw7/sync.mjs`.
 - Pages in one context share `reducedMotion` from `newContext`; use
   `page.emulateMedia({ reducedMotion: 'no-preference' })` before `goto` for
   a page that must really spin.
+
+# Counting saves and redraws (loops between windows)
+
+Two pages in one context share localStorage like the side panel and a tab.
+In `ctx.addInitScript`, wrap `Storage.prototype.setItem` to count writes of
+`spinwheel:v2` and put a `MutationObserver` on `#wheel-list` to count
+redraws; read the counters before and after one change, then again after a
+pause (must not move). Put the windows on **different sections**: that's
+what exposed the PR #9 save loop. Script: `/tmp/sw7/loop.mjs` (2026-12-05).
 
 # Traps already hit[^session]
 

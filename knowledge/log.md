@@ -1,6 +1,7 @@
 # Update log
 
 ## 2026-12-05
+* **Fix**: PR #9 review: with the side panel and a tab on different sections, every refresh saved an unchanged copy carrying the window's own section, firing `storage` events back and forth forever (~200 saves and redraws in 2.5 s). Saves now happen only when something changed; headless loop check added. See [extension sync](/features/chrome-sync.md).
 * **Update**: PR #9 opened from `ao/project-spinwheel-7/extension-sync` with the 32-item cap, extension sync, the 7-section cap and the import dialogs (owner authorised publishing). [PR history](/workflows/git-and-prs.md) updated, including #8's merge on 2026-12-01.
 * **Update**: Owner decision: at most **7 sections** (7 × 65 sync entries ≤ 512). New section greyed out with a hint at 7; older data with more kept. See [sections](/features/sections.md), [decisions](/decisions.md).
 * **Update**: A merge past 7 sections opens a per-section planner (merge into / replace / add as new / skip, live "N of 7"). Lists past 32 on import now offer **Import what fits** (with a report of what was left out and Copy) or Cancel, also for name lists. New `defaultImportPlan`, `checkImportPlan`, `applyImportPlan`, `fit` option; 13 tests. See [backup format](/architecture/backup-format.md).
