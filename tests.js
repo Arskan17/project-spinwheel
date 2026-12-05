@@ -272,7 +272,7 @@ test('mergeBackup adds new items and skips known ones', () => {
 
 test('mergeBackup into empty state is the backup', () => {
   const s = sample();
-  assertEqual(L.mergeBackup(L.emptyState(), s), { state: s, added: 3, over: [] });
+  assertEqual(L.mergeBackup(L.emptyState(), s), { state: s, added: 3, over: [], skipped: { wheel: [], pile: [] } });
 });
 
 test('parseNameList plain text: one per line', () => {
@@ -833,6 +833,143 @@ test('exportWorkspace never includes the sync base', () => {
   const storage = fakeStorage();
   L.saveWorkspace(storage, syncWs(), L.toSyncItems(syncWs()));
   assert(!L.exportWorkspace(L.loadWorkspace(storage), 0).includes('syncBase'));
+});
+
+// ---- Section cap and import plans ----
+
+const sec = (id, name, w = 0, p = 0, prefix = id) => ({
+  id, name,
+  wheel: Array.from({ length: w }, (_, i) => ({ id: `${prefix}w${i}`, name: `${prefix} wheel ${i}` })),
+  pile: Array.from({ length: p }, (_, i) => ({ id: `${prefix}p${i}`, name: `${prefix} ticket ${i}`, done: false, pickedAt: 1000 - i })),
+});
+const wsOf = (...sections) => ({ sections, activeId: sections[0].id });
+
+test('MAX_SECTIONS is 7 and fits browser sync (7 × 65 ≤ 512 < 8 × 65)', () => {
+  assertEqual(L.MAX_SECTIONS, 7);
+  assert(L.MAX_SECTIONS * (1 + 2 * L.MAX_ITEMS) <= L.SYNC_MAX_KEYS);
+  assert((L.MAX_SECTIONS + 1) * (1 + 2 * L.MAX_ITEMS) > L.SYNC_MAX_KEYS);
+});
+
+test('addSection refuses an 8th section with error full', () => {
+  let ws = L.emptyWorkspace();
+  for (let i = 2; i <= 7; i++) ws = L.addSection(ws, `S${i}`).ws;
+  assertEqual(ws.sections.length, 7);
+  assert(L.sectionsFull(ws));
+  const r = L.addSection(ws, 'Eighth');
+  assertEqual(r.error, 'full');
+  assert(r.ws === ws);
+});
+
+test('older data with more than 7 sections loads in full but blocks adding', () => {
+  const nine = wsOf(...Array.from({ length: 9 }, (_, i) => sec(`s${i}`, `S${i}`, 1)));
+  const storage = fakeStorage({ [L.WORKSPACE_KEY]: JSON.stringify(nine) });
+  const loaded = L.loadWorkspace(storage);
+  assertEqual(loaded.sections.length, 9);
+  assertEqual(L.addSection(loaded, 'Ten').error, 'full');
+  assertEqual(L.removeSection(loaded, 's0').sections.length, 8, 'deleting still works');
+});
+
+test('defaultImportPlan merges by id, then by name, else new', () => {
+  const ws = wsOf(sec('a', 'Work'), sec('b', 'Home'));
+  const incoming = wsOf(sec('a', 'Job'), sec('x', 'HOME'), sec('y', 'Garden'));
+  assertEqual(L.defaultImportPlan(ws, incoming), [
+    { id: 'a', action: 'merge', target: 'a' },
+    { id: 'x', action: 'merge', target: 'b' },
+    { id: 'y', action: 'new', target: null },
+  ]);
+});
+
+test('checkImportPlan counts sections and spots problems', () => {
+  const ws = wsOf(...Array.from({ length: 6 }, (_, i) => sec(`s${i}`, `S${i}`)));
+  const plan = (...actions) => actions.map((a, i) => ({ id: `in${i}`, action: a[0], target: a[1] ?? null }));
+  assertEqual(L.checkImportPlan(ws, plan(['new'])), { count: 7, added: 1, error: null });
+  assertEqual(L.checkImportPlan(ws, plan(['new'], ['new'])), { count: 8, added: 2, error: 'sections' });
+  assertEqual(L.checkImportPlan(ws, plan(['new'], ['skip'])).error, null);
+  assertEqual(L.checkImportPlan(ws, plan(['replace', 's1'], ['replace', 's1'])).error, 'replace-twice');
+  assertEqual(L.checkImportPlan(ws, plan(['merge', 'nope'])).error, 'target');
+  assertEqual(L.checkImportPlan(ws, plan(['merge', 's1'], ['merge', 's1'])).error, null, 'two merges into one is fine');
+});
+
+test('checkImportPlan: over 7 already, merges fit but new sections do not', () => {
+  const ws = wsOf(...Array.from({ length: 9 }, (_, i) => sec(`s${i}`, `S${i}`)));
+  assertEqual(L.checkImportPlan(ws, [{ id: 'x', action: 'merge', target: 's0' }]), { count: 9, added: 0, error: null });
+  assertEqual(L.checkImportPlan(ws, [{ id: 'x', action: 'new', target: null }]).error, 'sections');
+});
+
+test('applyImportPlan: merge, replace, new and skip', () => {
+  const ws = wsOf(sec('a', 'Work', 2), sec('b', 'Home', 1, 1));
+  const incoming = wsOf(sec('x', 'Extra', 1, 0, 'x'), sec('y', 'Fresh', 3, 0, 'y'), sec('z', 'New one', 1, 0, 'z'), sec('q', 'Skipped', 1, 0, 'q'));
+  const r = L.applyImportPlan(ws, incoming, [
+    { id: 'x', action: 'merge', target: 'a' },
+    { id: 'y', action: 'replace', target: 'b' },
+    { id: 'z', action: 'new' },
+    { id: 'q', action: 'skip' },
+  ]);
+  assertEqual(sectionNames(r.ws), ['Work', 'Home', 'New one']);
+  assertEqual(names(r.ws.sections[0].wheel), ['a wheel 0', 'a wheel 1', 'x wheel 0']);
+  assertEqual(names(r.ws.sections[1].wheel), ['y wheel 0', 'y wheel 1', 'y wheel 2'], 'replaced keeps its name');
+  assertEqual(r.ws.sections[1].pile, [], 'replaced tickets go too');
+  assertEqual(r.ws.sections[1].id, 'b');
+  assertEqual([r.added, r.addedSections], [5, 1]);
+  assertEqual(r.ws.activeId, 'a');
+});
+
+test('applyImportPlan: a new section whose id or name is taken gets a fresh one', () => {
+  const ws = wsOf(sec('a', 'Work', 1));
+  const r = L.applyImportPlan(ws, wsOf(sec('a', 'work', 1, 0, 'n')), [{ id: 'a', action: 'new' }]);
+  assertEqual(sectionNames(r.ws), ['Work', 'work 2']);
+  assert(r.ws.sections[1].id !== 'a', 'fresh id');
+});
+
+test('mergeWorkspace is applyImportPlan with the default plan', () => {
+  const ws = wsOf(sec('a', 'Work', 1));
+  const incoming = wsOf(sec('x', 'WORK', 2, 0, 'x'), sec('y', 'Garden', 1, 0, 'y'));
+  assertEqual(L.mergeWorkspace(ws, incoming), L.applyImportPlan(ws, incoming, L.defaultImportPlan(ws, incoming)));
+});
+
+test('import what fits: lists fill up to 32, the rest is reported per section and list', () => {
+  const ws = wsOf(sec('a', 'Work', 30, 31), sec('b', 'Home', 0, 0));
+  const incoming = wsOf(sec('a', 'Work', 0, 0), sec('x', 'Big', 35, 0, 'x'));
+  incoming.sections[0].wheel = [{ id: 'aw0', name: 'dup by id' }, { id: 'n1', name: 'a wheel 1' }, // duplicates
+    ...['N1', 'N2', 'N3', 'N4'].map((n, i) => ({ id: `nn${i}`, name: n }))];
+  incoming.sections[0].pile = ['T1', 'T2'].map((n, i) => ({ id: `t${i}`, name: n, done: false, pickedAt: 9 + i }));
+  const plan = L.defaultImportPlan(ws, incoming);
+  const refused = L.applyImportPlan(ws, incoming, plan);
+  assertEqual(refused.over.map((o) => `${o.name}:${o.list}:${o.count}`), ['Work:wheel:34', 'Work:pile:33', 'Big:wheel:35']);
+  const r = L.applyImportPlan(ws, incoming, plan, { fit: true });
+  assertEqual(r.over, []);
+  assertEqual(r.ws.sections[0].wheel.length, 32);
+  assertEqual(r.ws.sections[0].pile.length, 32);
+  assertEqual(r.ws.sections[2].wheel.length, 32);
+  assertEqual(r.skipped, [
+    { name: 'Work', list: 'wheel', names: ['N3', 'N4'] },
+    { name: 'Work', list: 'pile', names: ['T2'] },
+    { name: 'Big', list: 'wheel', names: ['x wheel 32', 'x wheel 33', 'x wheel 34'] },
+  ]);
+});
+
+test('import what fits never counts duplicates and adds nothing to a list already over 32', () => {
+  const over = sec('a', 'Old', 40);
+  const r = L.mergeBackup(over, { wheel: [{ id: 'aw0', name: 'same id' }, { id: 'z', name: 'New' }], pile: [] }, { fit: true });
+  assertEqual(r.state.wheel.length, 40);
+  assertEqual(r.skipped, { wheel: ['New'], pile: [] });
+  const r2 = L.mergeBackup(sec('b', 'B', 31), { wheel: [{ id: 'x', name: 'b wheel 3' }, { id: 'y', name: 'Fits' }], pile: [] }, { fit: true });
+  assertEqual(names(r2.state.wheel).at(-1), 'Fits');
+  assertEqual(r2.skipped.wheel, []);
+});
+
+test('import what fits with replace cuts the incoming lists to 32', () => {
+  const ws = wsOf(sec('a', 'Work', 2));
+  const r = L.applyImportPlan(ws, wsOf(sec('x', 'X', 34, 33, 'x')), [{ id: 'x', action: 'replace', target: 'a' }], { fit: true });
+  assertEqual([r.ws.sections[0].wheel.length, r.ws.sections[0].pile.length], [32, 32]);
+  assertEqual(r.skipped.map((s) => `${s.name}:${s.list}:${s.names.length}`), ['Work:wheel:2', 'Work:pile:1']);
+});
+
+test('addNames lists the names that did not fit', () => {
+  const r = L.addNames(fullWheel(31), ['A', 'p2', 'B', '  C  ']);
+  assertEqual(r.added, 1);
+  assertEqual(r.fullNames, ['B', 'C']);
+  assertEqual(r.skipped, 1);
 });
 
 // ---- report ----

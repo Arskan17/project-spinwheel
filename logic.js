@@ -8,6 +8,11 @@ export const MAX_NAME_LENGTH = 60;
 // over the limit is kept as it is; only growing a full list is refused.
 export const MAX_ITEMS = 32;
 export const isFull = (list) => list.length >= MAX_ITEMS;
+// At most this many sections. Browser sync holds 512 entries: one per
+// section plus up to 64 per full section, and 7 × 65 = 455 fits while
+// 8 × 65 = 520 doesn't. Older data with more is kept; adding is refused.
+export const MAX_SECTIONS = 7;
+export const sectionsFull = (ws) => ws.sections.length >= MAX_SECTIONS;
 
 export function emptyState() {
   return { wheel: [], pile: [] };
@@ -172,19 +177,43 @@ function tidyState(picked, ids) {
 
 // Add a backup to the current state. Items whose id is already here are
 // skipped, as are wheel names already on the wheel. The pile stays newest first.
-export function mergeBackup(state, incoming) {
+// With `fit`, new items are added only until each list holds MAX_ITEMS; the
+// names left out are returned in `skipped` ({ wheel: [...], pile: [...] }).
+// Duplicates never count towards the cap. `over` lists what a merge without
+// `fit` pushes over the cap.
+export function mergeBackup(state, incoming, { fit = false } = {}) {
   const ids = new Set([...state.wheel, ...state.pile].map((p) => p.id));
+  const skipped = { wheel: [], pile: [] };
   const wheel = [...state.wheel];
   for (const p of incoming.wheel) {
     if (ids.has(p.id) || wheel.some((q) => sameName(q.name, p.name))) continue;
-    wheel.push(p);
     ids.add(p.id);
+    if (fit && isFull(wheel)) { skipped.wheel.push(p.name); continue; }
+    wheel.push(p);
   }
-  const newPile = incoming.pile.filter((p) => !ids.has(p.id));
+  const newPile = [];
+  for (const p of incoming.pile) {
+    if (ids.has(p.id)) continue;
+    ids.add(p.id);
+    if (fit && state.pile.length + newPile.length >= MAX_ITEMS) { skipped.pile.push(p.name); continue; }
+    newPile.push(p);
+  }
   const pile = [...state.pile, ...newPile].sort((a, b) => b.pickedAt - a.pickedAt);
   const added = wheel.length - state.wheel.length + newPile.length;
   const next = { wheel, pile };
-  return { state: next, added, over: listsOverCap(state, next) };
+  return { state: next, added, over: listsOverCap(state, next), skipped };
+}
+
+// A whole section's lists cut to MAX_ITEMS each (for "Import what fits"
+// when a section comes in new or replaces one).
+function fitLists(data) {
+  return {
+    state: { wheel: data.wheel.slice(0, MAX_ITEMS), pile: data.pile.slice(0, MAX_ITEMS) },
+    skipped: {
+      wheel: data.wheel.slice(MAX_ITEMS).map((p) => p.name),
+      pile: data.pile.slice(MAX_ITEMS).map((p) => p.name),
+    },
+  };
 }
 
 // Header cells skipped at the top of a CSV (English and German).
@@ -214,18 +243,19 @@ export function parseNameList(text, { csv = false } = {}) {
 }
 
 // Add names to the wheel with the same rules as typing them in. `full`
-// counts new names that didn't fit (the wheel hit MAX_ITEMS); callers should
-// refuse the whole list rather than drop them.
+// counts new names that didn't fit (the wheel hit MAX_ITEMS), and
+// `fullNames` lists them, so callers can refuse the list or report exactly
+// what was left out. Duplicates are `skipped` and never count as full.
 export function addNames(state, names) {
   let next = state;
   let added = 0;
-  let full = 0;
+  const fullNames = [];
   for (const name of names) {
     const r = addProject(next, name);
     if (!r.error) { next = r.state; added++; }
-    else if (r.error === 'full') full++;
+    else if (r.error === 'full') fullNames.push(cleanName(name));
   }
-  return { state: next, added, skipped: names.length - added - full, full };
+  return { state: next, added, skipped: names.length - added - fullNames.length, full: fullNames.length, fullNames };
 }
 
 // Lists ('wheel', 'pile') that a change pushes over MAX_ITEMS. A list that
@@ -281,8 +311,9 @@ function checkSectionName(ws, name, exceptId = null) {
   return { clean, error: null };
 }
 
-// Add a section and switch to it.
+// Add a section and switch to it. Error 'full' at MAX_SECTIONS.
 export function addSection(ws, name) {
+  if (sectionsFull(ws)) return { ws, error: 'full' };
   const { clean, error } = checkSectionName(ws, name);
   if (error) return { ws, error };
   const section = newSection(clean);
@@ -412,26 +443,80 @@ export function parseAnyBackup(text) {
   return state ? { kind: 'single', state } : null;
 }
 
-// Merge a backup with sections into the workspace. An incoming section joins
-// the section with the same id, or else the same name, through mergeBackup;
-// the rest come in as new sections. The active section stays the same.
-// `over` lists every { id, name, list, count } the merge would push over
-// MAX_ITEMS; callers should refuse the merge when it isn't empty.
-export function mergeWorkspace(ws, incoming) {
-  let sections = [...ws.sections];
+// ---- Importing a backup with sections ----
+// A plan says where each incoming section goes:
+//   { id: incomingId, action: 'merge' | 'replace' | 'new' | 'skip', target: existingId }
+// 'merge' adds what's new to an existing section (mergeBackup), 'replace'
+// swaps an existing section's projects and tickets for the incoming ones
+// (it keeps its name and id), 'new' adds it as a section, 'skip' leaves it out.
+
+// Merge into the section with the same id, else the same name; else new.
+export function defaultImportPlan(ws, incoming) {
+  return incoming.sections.map((inc) => {
+    const match = ws.sections.find((s) => s.id === inc.id)
+      ?? ws.sections.find((s) => sameName(s.name, inc.name));
+    return match ? { id: inc.id, action: 'merge', target: match.id } : { id: inc.id, action: 'new', target: null };
+  });
+}
+
+// Does a plan work? `count` is the number of sections afterwards. It fits
+// when it stays within MAX_SECTIONS, or adds no section (older data with
+// more sections is kept, but can't grow). Errors: 'sections' (too many),
+// 'replace-twice' (two sections replace the same one), 'target' (unknown).
+export function checkImportPlan(ws, plan) {
+  const added = plan.filter((p) => p.action === 'new').length;
+  const count = ws.sections.length + added;
+  const replaced = plan.filter((p) => p.action === 'replace').map((p) => p.target);
+  let error = null;
+  if (plan.some((p) => (p.action === 'merge' || p.action === 'replace')
+    && !ws.sections.some((s) => s.id === p.target))) error = 'target';
+  else if (new Set(replaced).size !== replaced.length) error = 'replace-twice';
+  else if (added && count > MAX_SECTIONS) error = 'sections';
+  return { count, added, error };
+}
+
+// Carry out a plan. Replacements happen first, then merges and new sections
+// in plan order. With `fit`, lists are filled up to MAX_ITEMS and the rest
+// is reported in `skipped` ([{ name, list, names }]); without it, `over`
+// lists every { id, name, list, count } the import would push over the cap.
+// The active section stays the same.
+export function applyImportPlan(ws, incoming, plan, { fit = false } = {}) {
+  const sections = ws.sections.map((s) => ({ ...s }));
+  const byId = new Map(incoming.sections.map((s) => [s.id, s]));
+  const skippedBy = new Map(); // section id → { wheel, pile }
+  const note = (id, sk) => {
+    if (!sk) return;
+    const cur = skippedBy.get(id) ?? { wheel: [], pile: [] };
+    skippedBy.set(id, { wheel: [...cur.wheel, ...sk.wheel], pile: [...cur.pile, ...sk.pile] });
+  };
   let added = 0;
   let addedSections = 0;
-  for (const inc of incoming.sections) {
-    const i = sections.findIndex((s) => s.id === inc.id);
-    const match = i >= 0 ? i : sections.findIndex((s) => sameName(s.name, inc.name));
-    if (match >= 0) {
-      const r = mergeBackup(sections[match], inc);
-      sections[match] = { ...sections[match], ...r.state };
-      added += r.added;
-    } else {
-      sections = [...sections, { ...inc }];
-      added += inc.wheel.length + inc.pile.length;
+  const steps = [...plan.filter((p) => p.action === 'replace'), ...plan.filter((p) => p.action !== 'replace')];
+  for (const step of steps) {
+    const inc = byId.get(step.id);
+    if (!inc || step.action === 'skip') continue;
+    const data = { wheel: inc.wheel, pile: inc.pile };
+    if (step.action === 'merge' || step.action === 'replace') {
+      const i = sections.findIndex((s) => s.id === step.target);
+      if (i < 0) continue;
+      if (step.action === 'merge') {
+        const r = mergeBackup(sections[i], data, { fit });
+        sections[i] = { ...sections[i], ...r.state };
+        added += r.added;
+        if (fit) note(sections[i].id, r.skipped);
+      } else {
+        const r = fit ? fitLists(data) : { state: data };
+        sections[i] = { ...sections[i], ...r.state };
+        added += r.state.wheel.length + r.state.pile.length;
+        note(sections[i].id, r.skipped);
+      }
+    } else if (step.action === 'new') {
+      const r = fit ? fitLists(data) : { state: data };
+      const id = sections.some((s) => s.id === inc.id) ? newId() : inc.id;
+      sections.push({ id, name: uniqueName(inc.name, sections.map((s) => s.name)), ...r.state });
+      added += r.state.wheel.length + r.state.pile.length;
       addedSections++;
+      note(id, r.skipped);
     }
   }
   const over = [];
@@ -441,7 +526,21 @@ export function mergeWorkspace(ws, incoming) {
       over.push({ id: s.id, name: s.name, list, count: s[list].length });
     }
   }
-  return { ws: { ...ws, sections }, added, addedSections, over };
+  const skipped = [];
+  for (const s of sections) {
+    const sk = skippedBy.get(s.id);
+    for (const list of ['wheel', 'pile']) {
+      if (sk?.[list].length) skipped.push({ name: s.name, list, names: sk[list] });
+    }
+  }
+  return { ws: { ...ws, sections }, added, addedSections, over, skipped };
+}
+
+// Merge a backup with sections using the default plan: an incoming section
+// joins the section with the same id, or else the same name; the rest come
+// in as new sections. See applyImportPlan for `over` and `fit`.
+export function mergeWorkspace(ws, incoming, options) {
+  return applyImportPlan(ws, incoming, defaultImportPlan(ws, incoming), options);
 }
 
 // ---- Browser sync (extension only) ----
