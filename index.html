@@ -22,7 +22,8 @@
     <nav class="sections" id="sections" aria-labelledby="sections-heading">
       <h2 id="sections-heading">Sections</h2>
       <ul class="section-list" id="section-list"></ul>
-      <button type="button" class="section-new" id="section-new">+ New section</button>
+      <button type="button" class="section-new" id="section-new" aria-describedby="section-limit">+ New section</button>
+      <p class="section-limit" id="section-limit" hidden></p>
     </nav>
 
     <section class="stage" aria-labelledby="section-title">
@@ -121,6 +122,46 @@
         <button class="primary" value="merge" autofocus>Merge</button>
         <button value="replace">Replace</button>
         <button value="cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="result plan" id="plan-dialog" aria-labelledby="plan-title" aria-describedby="plan-lead">
+    <form method="dialog" id="plan-form">
+      <p class="result-lead">Import backup</p>
+      <h2 class="import-title" id="plan-title">Choose where each section goes</h2>
+      <p class="import-text" id="plan-lead"></p>
+      <p class="plan-count" id="plan-count" role="status"></p>
+      <ul class="plan-list" id="plan-list"></ul>
+      <div class="result-actions">
+        <button class="primary" value="import" id="plan-import" aria-describedby="plan-count">Import</button>
+        <button value="cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="result" id="fit-dialog" aria-labelledby="fit-title" aria-describedby="fit-text">
+    <form method="dialog">
+      <p class="result-lead">Import</p>
+      <h2 class="import-title" id="fit-title">Some lists would go over 32</h2>
+      <p class="import-text" id="fit-text"></p>
+      <div class="result-actions">
+        <button class="primary" value="fit">Import what fits</button>
+        <button value="cancel" autofocus>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="result" id="skipped-dialog" aria-labelledby="skipped-title" aria-describedby="skipped-lead">
+    <form method="dialog">
+      <p class="result-lead">Imported</p>
+      <h2 class="import-title" id="skipped-title"></h2>
+      <p class="import-text" id="skipped-lead">These didn’t fit and were left out:</p>
+      <textarea class="skipped-text" id="skipped-text" readonly rows="8" aria-labelledby="skipped-lead"></textarea>
+      <p class="copy-status" id="copy-status" role="status"></p>
+      <div class="result-actions">
+        <button class="primary" value="close" autofocus>Done</button>
+        <button type="button" id="skipped-copy">Copy list</button>
       </div>
     </form>
   </dialog>

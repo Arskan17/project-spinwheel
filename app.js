@@ -1,9 +1,10 @@
 import {
   addProject, removeProject, confirmPick, toggleDone, returnToWheel, renameItem, MAX_NAME_LENGTH,
-  MAX_ITEMS, isFull,
+  MAX_ITEMS, isFull, MAX_SECTIONS, sectionsFull,
+  defaultImportPlan, checkImportPlan, applyImportPlan,
   WORKSPACE_KEY, loadWorkspace, saveWorkspace, activeSection, selectSection, updateSection,
   addSection, renameSection, removeSection, isEmptySection, isBlankWorkspace,
-  exportWorkspace, exportFileName, parseAnyBackup, mergeBackup, mergeWorkspace,
+  exportWorkspace, exportFileName, parseAnyBackup, mergeBackup,
   parseNameList, addNames,
   syncItemsOnly, toSyncItems, syncChanges, sameSyncItems, joinSync,
   syncUsage, syncProblem, loadSyncBase, SYNC_QUOTA_BYTES, SYNC_MAX_KEYS,
@@ -45,6 +46,12 @@ const el = {
   sectionDialog: $('section-dialog'), sectionForm: $('section-form'), sectionLead: $('section-dialog-lead'),
   sectionName: $('section-name'), sectionError: $('section-error'), sectionSave: $('section-save'),
   deleteDialog: $('delete-dialog'), deleteTitle: $('delete-title'), deleteText: $('delete-text'),
+  sectionLimit: $('section-limit'),
+  planDialog: $('plan-dialog'), planLead: $('plan-lead'), planCount: $('plan-count'),
+  planList: $('plan-list'), planImport: $('plan-import'),
+  fitDialog: $('fit-dialog'), fitText: $('fit-text'),
+  skippedDialog: $('skipped-dialog'), skippedTitle: $('skipped-title'), skippedText: $('skipped-text'),
+  skippedCopy: $('skipped-copy'), copyStatus: $('copy-status'),
 };
 
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
@@ -361,6 +368,13 @@ function renderSections() {
   }));
   el.sectionTitle.textContent = active.name;
   el.sectionDelete.hidden = ws.sections.length < 2;
+  // At the section limit "New section" is greyed out but stays focusable,
+  // so keyboard and screen-reader users still reach the explanation.
+  const full = sectionsFull(ws);
+  el.sectionNew.setAttribute('aria-disabled', String(full));
+  el.sectionLimit.hidden = !full;
+  el.sectionLimit.textContent = full ? sectionLimitText() : '';
+  el.sectionNew.title = full ? sectionLimitText() : '';
   revealActiveSection();
 }
 
@@ -833,13 +847,6 @@ function pileFullText() {
 
 const LIST_NAMES = { wheel: 'on the wheel', pile: 'in Working on & done' };
 
-// "Not imported: “Work” would have 33 on the wheel. …" for every list a
-// merge or name list would push over the cap. Nothing is changed.
-function capRefusal(over, fix) {
-  const parts = over.map((o) => `“${o.name}” would have ${o.count} ${LIST_NAMES[o.list]}`);
-  return `Not imported: ${parts.join('; ')}. Each list holds at most ${MAX_ITEMS}. Nothing was changed. ${fix}`;
-}
-
 function focusAfterRemoval(list, selector, index, fallback) {
   const items = list.querySelectorAll(selector);
   (items[Math.min(index, items.length - 1)] || fallback).focus();
@@ -1075,12 +1082,163 @@ function importBackup(text) {
   el.importDialog.showModal();
 }
 
-function mergeStatus(added, skipped, addedSections = 0) {
-  if (!added && !addedSections) return 'Nothing new: everything in that backup is already here.';
+function mergeStatus(added, already, addedSections = 0, leftOut = 0) {
+  const out = leftOut ? ` Left out ${leftOut} that didn’t fit.` : '';
+  if (!added && !addedSections) return `Nothing new: everything in that backup is already here.${out}`;
   const sections = addedSections ? ` in ${plural(addedSections, 'new section')}` : '';
-  const already = skipped ? ` ${skipped} ${skipped === 1 ? 'was' : 'were'} already here.` : '';
-  return `Added ${plural(added, 'project')}${sections} from the backup.${already}`;
+  const here = already ? ` ${already} ${already === 1 ? 'was' : 'were'} already here.` : '';
+  return `Added ${plural(added, 'project')}${sections} from the backup.${here}${out}`;
 }
+
+const countItems = (s) => s.wheel.length + s.pile.length;
+const countLeftOut = (skipped) => skipped.reduce((n, g) => n + g.names.length, 0);
+
+// ---- Lists over 32: ask, then "Import what fits" ----
+// `attempt(fit)` works out an import without changing anything and returns
+// { over, skipped, commit(), status }. Without `fit` and nothing over the
+// cap it's committed straight away; otherwise the fit dialog asks first.
+let pendingFit = null;
+
+function tryImport(attempt) {
+  const r = attempt(false);
+  if (!r.over.length) {
+    r.commit();
+    setStatus(r.status);
+    el.importBtn.focus();
+    return;
+  }
+  pendingFit = attempt;
+  const parts = r.over.map((o) => `“${o.name}” would have ${o.count} ${LIST_NAMES[o.list]}`);
+  el.fitText.textContent = `${parts.join('; ')}. Each list holds at most ${MAX_ITEMS}. `
+    + `Import what fits adds new projects until each list is full and shows what was left out. Cancel changes nothing.`;
+  el.fitDialog.returnValue = '';
+  el.fitDialog.showModal();
+}
+
+el.fitDialog.addEventListener('close', () => {
+  const attempt = pendingFit;
+  pendingFit = null;
+  if (!attempt) return;
+  if (el.fitDialog.returnValue !== 'fit') {
+    setStatus('Import cancelled. Nothing was changed.');
+    el.importBtn.focus();
+    return;
+  }
+  const r = attempt(true);
+  r.commit();
+  setStatus(r.status, r.skipped.length > 0);
+  if (r.skipped.length) showSkipped(r.skipped);
+  else el.importBtn.focus();
+});
+
+function skippedReport(skipped) {
+  return skipped.map((g) => `${g.name} · ${g.list === 'wheel' ? 'On the wheel' : 'Working on & done'}\n`
+    + g.names.map((n) => `- ${n}`).join('\n')).join('\n\n');
+}
+
+function showSkipped(skipped) {
+  const n = countLeftOut(skipped);
+  el.skippedTitle.textContent = `${plural(n, 'project')} didn’t fit`;
+  el.skippedText.value = skippedReport(skipped);
+  el.copyStatus.textContent = '';
+  el.skippedDialog.returnValue = '';
+  el.skippedDialog.showModal();
+}
+
+el.skippedCopy.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(el.skippedText.value);
+    el.copyStatus.textContent = 'Copied.';
+  } catch {
+    // No clipboard access (e.g. plain http): select it for Ctrl+C instead.
+    el.skippedText.focus();
+    el.skippedText.select();
+    el.copyStatus.textContent = 'Selected: press Ctrl+C (⌘C on a Mac) to copy.';
+  }
+});
+
+el.skippedDialog.addEventListener('close', () => el.importBtn.focus());
+
+// ---- Merging a backup with sections ----
+
+function mergeWithPlan(incoming, plan) {
+  const considered = plan.filter((p) => p.action !== 'skip')
+    .reduce((n, p) => n + countItems(incoming.sections.find((s) => s.id === p.id)), 0);
+  tryImport((fit) => {
+    const r = applyImportPlan(ws, incoming, plan, { fit });
+    const leftOut = countLeftOut(r.skipped);
+    return {
+      over: r.over,
+      skipped: r.skipped,
+      commit: () => commitWs(r.ws),
+      status: mergeStatus(r.added, considered - r.added - leftOut, r.addedSections, leftOut),
+    };
+  });
+}
+
+// Too many sections: one row per incoming section with a choice of where
+// it goes, a live count, and Import enabled only when the result fits.
+let pendingPlan = null;
+const planValue = (p) => (p.action === 'merge' || p.action === 'replace' ? `${p.action}:${p.target}` : p.action);
+
+function openPlanDialog(incoming, plan) {
+  pendingPlan = { incoming, plan: plan.map((p) => ({ ...p })) };
+  el.planLead.textContent = `This backup has ${plural(incoming.sections.length, 'section')}, and you can have at most `
+    + `${MAX_SECTIONS}. For each one, choose to merge it into one of yours, replace one of yours with it, `
+    + `add it as a new section, or skip it.`;
+  el.planList.replaceChildren(...incoming.sections.map((inc, i) => {
+    const select = make('select', { id: `plan-${i}` });
+    select.dataset.index = i;
+    const option = (value, text) => make('option', { value, textContent: text });
+    select.append(
+      make('optgroup', { label: 'Merge into' }, ws.sections.map((s) => option(`merge:${s.id}`, `Merge into “${s.name}”`))),
+      make('optgroup', { label: 'Replace' }, ws.sections.map((s) => option(`replace:${s.id}`, `Replace “${s.name}”`))),
+      option('new', 'Add as a new section'),
+      option('skip', 'Skip'),
+    );
+    select.value = planValue(pendingPlan.plan[i]);
+    const label = make('label', { htmlFor: select.id }, [
+      `“${inc.name}”`,
+      make('span', { className: 'plan-meta', textContent: describe(inc) }),
+    ]);
+    return make('li', {}, [label, select]);
+  }));
+  updatePlanCount();
+  el.planDialog.returnValue = '';
+  el.planDialog.showModal();
+}
+
+function updatePlanCount() {
+  const { count, error } = checkImportPlan(ws, pendingPlan.plan);
+  let text = `${count} of ${MAX_SECTIONS} sections`;
+  if (error === 'sections') text += ' — too many. Skip some, or merge them into your sections.';
+  else if (error === 'replace-twice') text += ' — two sections would replace the same one. Pick a different choice for one.';
+  else if (error) text += ' — choose a section for each row.';
+  else if (count > MAX_SECTIONS) text += ' (you already had more; no new ones are added)';
+  el.planCount.textContent = text;
+  el.planCount.classList.toggle('warn', Boolean(error));
+  el.planImport.disabled = Boolean(error);
+}
+
+el.planList.addEventListener('change', (e) => {
+  const select = e.target.closest('select');
+  if (!select || !pendingPlan) return;
+  const [action, target = null] = select.value.split(/:(.*)/s);
+  pendingPlan.plan[Number(select.dataset.index)] = { ...pendingPlan.plan[select.dataset.index], action, target };
+  updatePlanCount();
+});
+
+el.planDialog.addEventListener('close', () => {
+  const pending = pendingPlan;
+  pendingPlan = null;
+  if (!pending) return;
+  if (el.planDialog.returnValue !== 'import' || checkImportPlan(ws, pending.plan).error) {
+    setStatus('Import cancelled. Nothing was changed.');
+    el.importBtn.focus();
+    return;
+  }
+  mergeWithPlan(pending.incoming, pending.plan);
+});
 
 el.importDialog.addEventListener('close', () => {
   const parsed = pendingImport;
@@ -1089,38 +1247,37 @@ el.importDialog.addEventListener('close', () => {
   const choice = el.importDialog.returnValue;
   if (choice !== 'replace' && choice !== 'merge') {
     setStatus('Import cancelled.');
+    el.importBtn.focus();
   } else if (parsed.kind === 'single') {
     const incoming = parsed.state;
     const name = activeSection(ws).name;
     if (choice === 'replace') {
       commit(incoming);
       setStatus(`Replaced “${name}” with the backup: ${describe(incoming)}.`);
-    } else {
-      const { state: next, added, over } = mergeBackup(state, incoming);
-      if (over.length) {
-        setStatus(capRefusal(over.map((list) => ({ name, list, count: next[list].length })),
-          'Make room first, or choose Replace.'), true);
-        el.importBtn.focus();
-        return;
-      }
-      commit(next);
-      setStatus(mergeStatus(added, incoming.wheel.length + incoming.pile.length - added));
-    }
-  } else if (choice === 'replace') {
-    replaceWorkspace(parsed.ws);
-    setStatus(`Replaced with the backup: ${describeWs(parsed.ws)}.`);
-  } else {
-    const total = parsed.ws.sections.reduce((n, s) => n + s.wheel.length + s.pile.length, 0);
-    const { ws: next, added, addedSections, over } = mergeWorkspace(ws, parsed.ws);
-    if (over.length) {
-      setStatus(capRefusal(over, 'Make room first, or choose Replace.'), true);
       el.importBtn.focus();
       return;
     }
-    commitWs(next);
-    setStatus(mergeStatus(added, total - added, addedSections));
+    tryImport((fit) => {
+      const r = mergeBackup(state, incoming, { fit });
+      const skipped = ['wheel', 'pile'].filter((l) => r.skipped[l].length)
+        .map((list) => ({ name, list, names: r.skipped[list] }));
+      const leftOut = countLeftOut(skipped);
+      return {
+        over: r.over.map((list) => ({ name, list, count: r.state[list].length })),
+        skipped,
+        commit: () => commit(r.state),
+        status: mergeStatus(r.added, countItems(incoming) - r.added - leftOut, 0, leftOut),
+      };
+    });
+  } else if (choice === 'replace') {
+    replaceWorkspace(parsed.ws);
+    setStatus(`Replaced with the backup: ${describeWs(parsed.ws)}.`);
+    el.importBtn.focus();
+  } else {
+    const plan = defaultImportPlan(ws, parsed.ws);
+    if (checkImportPlan(ws, plan).error === 'sections') openPlanDialog(parsed.ws, plan);
+    else mergeWithPlan(parsed.ws, plan);
   }
-  el.importBtn.focus();
 });
 
 function importNames(text, csv) {
@@ -1129,20 +1286,24 @@ function importNames(text, csv) {
     setStatus('No project names found in that file.', true);
     return;
   }
-  const { state: next, added, skipped, full } = addNames(state, names);
-  const where = `the “${activeSection(ws).name}” wheel`;
-  if (full) {
-    const count = state.wheel.length + added + full;
-    setStatus(capRefusal([{ name: activeSection(ws).name, list: 'wheel', count }],
-      'Remove some projects first, or split the list.'), true);
-    return;
-  }
-  if (!added) {
+  const section = activeSection(ws).name;
+  const where = `the “${section}” wheel`;
+  const first = addNames(state, names);
+  if (!first.added && !first.full) {
     setStatus(`Nothing new: ${names.length === 1 ? 'that project is' : `all ${names.length} are`} already on ${where}.`);
     return;
   }
-  commit(next);
-  setStatus(`Added ${plural(added, 'project')} to ${where}.${skipped ? ` Skipped ${skipped} already on it.` : ''}`);
+  tryImport((fit) => {
+    const r = addNames(state, names);
+    const already = r.skipped ? ` Skipped ${r.skipped} already on it.` : '';
+    const out = r.full ? ` Left out ${r.full} that didn’t fit.` : '';
+    return {
+      over: !fit && r.full ? [{ name: section, list: 'wheel', count: state.wheel.length + r.added + r.full }] : [],
+      skipped: r.full ? [{ name: section, list: 'wheel', names: r.fullNames }] : [],
+      commit: () => { if (r.added) commit(r.state); },
+      status: `Added ${plural(r.added, 'project')} to ${where}.${already}${out}`,
+    };
+  });
 }
 
 // ---------- Sections ----------
@@ -1181,8 +1342,19 @@ el.sectionList.addEventListener('click', (e) => {
 // One dialog names a new section or renames the current one.
 let sectionDialogMode = 'new';
 
+function sectionLimitText() {
+  const n = ws.sections.length;
+  return n > MAX_SECTIONS
+    ? `You have ${n} sections; ${MAX_SECTIONS} is the most. Delete ${n - MAX_SECTIONS + 1} to add another.`
+    : `${MAX_SECTIONS} sections is the most. Delete one to add another.`;
+}
+
 function openSectionDialog(dialogMode) {
   if (spinning) return;
+  if (dialogMode === 'new' && sectionsFull(ws)) {
+    el.announce.textContent = sectionLimitText();
+    return;
+  }
   sectionDialogMode = dialogMode;
   const renaming = dialogMode === 'rename';
   el.sectionLead.textContent = renaming ? 'Rename section' : 'New section';
@@ -1205,9 +1377,9 @@ el.sectionForm.addEventListener('submit', (e) => {
   const r = renaming ? renameSection(ws, ws.activeId, typed) : addSection(ws, typed);
   if (r.error) {
     e.preventDefault();
-    el.sectionError.textContent = r.error === 'empty'
-      ? 'Give the section a name first.'
-      : `There’s already a section called “${typed.trim()}”.`;
+    el.sectionError.textContent = r.error === 'empty' ? 'Give the section a name first.'
+      : r.error === 'full' ? sectionLimitText()
+        : `There’s already a section called “${typed.trim()}”.`;
     el.sectionName.focus();
     return;
   }
