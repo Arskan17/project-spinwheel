@@ -4,7 +4,7 @@ title: Extension sync
 description: The extension keeps its full local copy and syncs sections and projects across computers through chrome.storage.sync, one entry per section and per project.
 tags: [feature, chrome, brave, sync, extension]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T14:00:00Z }
 verified: { by: process:headless-chromium-check-with-fake-storage-sync, at: 2026-12-04T15:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
@@ -21,9 +21,9 @@ sources:
   - { id: brave-community, resource: https://community.brave.app/t/sync-not-syncing-extensions-and-extension-settings/313353, title: "Brave Community: Sync not syncing extensions and extension settings (2021)" }
 ---
 
-Status `draft`: built 2026-12-04 on branch `ao/project-spinwheel-7/extension-sync`,
-committed locally, not pushed, no PR yet (owner's call). Not tested in a
-real browser across two computers.
+Status `draft`: built 2026-12-04/05 on branch `ao/project-spinwheel-7/extension-sync`,
+in PR #9 (opened 2026-12-05, not merged yet). Not tested in a real browser
+across two computers.
 
 # History
 
