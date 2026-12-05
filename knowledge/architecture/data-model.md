@@ -3,7 +3,7 @@ type: Data Model
 title: Data model
 description: Shape of the workspace, sections, wheel items and tickets, and the rules each field follows.
 tags: [architecture, state, sections]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T17:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
 ---
@@ -70,6 +70,7 @@ Entry layout and behaviour: [extension sync](/features/chrome-sync.md).
 | `fromSyncItems(items, activeId)` | Entries → cleaned workspace (via `pickWorkspace`); orphan projects go to "Restored section"; null if empty |
 | `syncItemsOnly(all)` | Our entries only (`s:` / `i:` keys, object values) |
 | `syncChanges(prev, next)` | `{ set, remove }`, comparing fields `n o d t`, not JSON text |
+| `syncWriteSteps(prev, next)` | Ordered `[{ kind: 'set', items }, { kind: 'remove', keys }]`: set first, unless old + new together would break a quota, then remove first |
 | `sameSyncItems(a, b)` | No changes between them |
 | `rebaseSync(desired, base, remote)` | Three-way merge: entries changed locally since `base` keep the local value, the rest follow `remote` |
 | `joinSync(local, remote, base)` | Start-up merge: rebase with a base; first time Merge-like; blank local takes remote |

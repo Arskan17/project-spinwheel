@@ -721,6 +721,21 @@ export function syncProblem(items) {
 // The sync base is saved inside the workspace value (`syncBase`), in the
 // same write, so the local copy and the base it was made from always
 // match, whichever window saved last. Null when there is none.
+// The writes that take sync from `prev` to `next`, in order:
+// [{ kind: 'set', items }, { kind: 'remove', keys }]. Normally new entries go
+// first, so a write that fails halfway never leaves projects missing. But
+// Chrome checks its quotas on each call, and during that order old and new
+// entries exist together: a Replace with different ids can pass 512
+// entries or 100 KB although the end state fits, and would then be refused
+// on every retry. In that case remove first, then set (PR #9 review).
+export function syncWriteSteps(prev, next) {
+  const { set, remove } = syncChanges(prev, next);
+  const setStep = Object.keys(set).length ? [{ kind: 'set', items: set }] : [];
+  const removeStep = remove.length ? [{ kind: 'remove', keys: remove }] : [];
+  const setFirstFits = !syncProblem({ ...prev, ...set });
+  return setFirstFits ? [...setStep, ...removeStep] : [...removeStep, ...setStep];
+}
+
 export function loadSyncBase(storage) {
   try {
     const data = JSON.parse(storage.getItem(WORKSPACE_KEY));

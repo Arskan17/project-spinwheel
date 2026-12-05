@@ -4,7 +4,7 @@ title: Extension sync
 description: The extension keeps its full local copy and syncs sections and projects across computers through chrome.storage.sync, one entry per section and per project.
 tags: [feature, chrome, brave, sync, extension]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T16:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T17:00:00Z }
 verified: { by: process:headless-chromium-check-with-fake-storage-sync, at: 2026-12-04T15:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
@@ -102,8 +102,14 @@ them).
     computers' data arrives (found in the headless check). It joins when
     data arrives (takes it as is) or the user makes a real change.
 - **Writes (`queueSync`/`flushSync`)** run one at a time from the latest
-  workspace: diff against `synced`, `set` new/changed entries first, then
-  `remove`. Over quota (`syncProblem`) nothing is written.
+  workspace, following `syncWriteSteps(synced, desired)`: normally `set`
+  new/changed entries first, then `remove`, so a failed write never leaves
+  projects missing. Chrome checks quotas **per call**, so if old + new
+  together (`{ ...synced, ...set }`) would pass 512 entries or 100 KB while
+  the end state fits, it removes first, then sets. Otherwise a Replace with
+  different ids (e.g. 5 full sections over 5 full sections = 650 entries)
+  was refused on every retry, for good (PR #9 review). Over quota at the
+  end state (`syncProblem(desired)`) nothing is written.
 - **Changes from elsewhere** (`chrome.storage.onChanged`, other computers
   and the panel/tab on this one): `refreshFromSync` waits until no write is
   in flight, re-reads everything, redoes the read if a write started

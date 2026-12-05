@@ -6,7 +6,7 @@ import {
   addSection, renameSection, removeSection, isEmptySection, isBlankWorkspace,
   exportWorkspace, exportFileName, parseAnyBackup, mergeBackup,
   parseNameList, addNames,
-  syncItemsOnly, toSyncItems, syncChanges, sameSyncItems, joinSync,
+  syncItemsOnly, toSyncItems, syncWriteSteps, sameSyncItems, joinSync,
   syncUsage, syncProblem, loadSyncBase, SYNC_QUOTA_BYTES, SYNC_MAX_KEYS,
   drawCard,
   pickIndex, targetRotation, indexAtPointer, sliceColors, easeOutCubic,
@@ -232,21 +232,24 @@ async function flushSync() {
     setSaveNote(syncFailText(problem, desired), true);
     return;
   }
-  const { set, remove } = syncChanges(synced, desired);
-  if (!Object.keys(set).length && !remove.length) {
+  // Usually set then remove; remove first when old and new together would
+  // go over the quota (see syncWriteSteps).
+  const steps = syncWriteSteps(synced, desired);
+  if (!steps.length) {
     syncOk();
     return;
   }
   syncWrites++;
   try {
-    // New entries first, so a failed write never leaves projects missing.
-    if (Object.keys(set).length) {
-      await syncArea.set(set);
-      synced = { ...synced, ...set };
-    }
-    if (remove.length) {
-      await syncArea.remove(remove);
-      synced = Object.fromEntries(Object.entries(synced).filter(([k]) => !remove.includes(k)));
+    for (const step of steps) {
+      if (step.kind === 'set') {
+        await syncArea.set(step.items);
+        synced = { ...synced, ...step.items };
+      } else {
+        await syncArea.remove(step.keys);
+        const gone = new Set(step.keys);
+        synced = Object.fromEntries(Object.entries(synced).filter(([k]) => !gone.has(k)));
+      }
     }
     saveLocal();
     syncOk();

@@ -972,6 +972,51 @@ test('addNames lists the names that did not fit', () => {
   assertEqual(r.skipped, 1);
 });
 
+// ---- Sync write order ----
+
+// Apply write steps the way Chrome does: each call must leave sync within quota.
+function runSteps(start, steps) {
+  let cur = { ...start };
+  for (const step of steps) {
+    if (step.kind === 'set') cur = { ...cur, ...step.items };
+    else cur = Object.fromEntries(Object.entries(cur).filter(([k]) => !step.keys.includes(k)));
+    const problem = L.syncProblem(cur);
+    if (problem) throw new Error(`step ${step.kind} went over: ${problem}`);
+  }
+  return cur;
+}
+const fullWs = (n, ch = 'x') => ({ sections: Array.from({ length: n }, () => fullSection(crypto.randomUUID(), ch)), activeId: null });
+
+test('syncWriteSteps: normal changes set first, then remove', () => {
+  const ws = syncWs();
+  const before = L.toSyncItems(ws);
+  const next = L.updateSection(ws, 'a', L.confirmPick(L.removeProject(ws.sections[0], 'w2'), 'w1', 5));
+  const steps = L.syncWriteSteps(before, L.toSyncItems(next, before));
+  assertEqual(steps.map((s) => s.kind), ['set', 'remove']);
+  assert(L.sameSyncItems(runSteps(before, steps), L.toSyncItems(next, before)));
+  assertEqual(L.syncWriteSteps(before, before), []);
+});
+
+test('syncWriteSteps: Replace past 512 entries removes first and every step fits', () => {
+  const old = L.toSyncItems(fullWs(5));
+  const fresh = L.toSyncItems(fullWs(5));
+  assertEqual(Object.keys(old).length, 325);
+  assertEqual(L.syncProblem({ ...old, ...fresh }), 'keys', 'set first would be refused');
+  const steps = L.syncWriteSteps(old, fresh);
+  assertEqual(steps.map((s) => s.kind), ['remove', 'set']);
+  assert(L.sameSyncItems(runSteps(old, steps), fresh), 'ends at the new state');
+});
+
+test('syncWriteSteps: Replace past 100 KB (but under 512 entries) removes first', () => {
+  const old = L.toSyncItems(fullWs(3, '漢'));
+  const fresh = L.toSyncItems(fullWs(3, '漢'));
+  assert(Object.keys({ ...old, ...fresh }).length <= L.SYNC_MAX_KEYS, 'entries fit');
+  assertEqual(L.syncProblem({ ...old, ...fresh }), 'bytes');
+  const steps = L.syncWriteSteps(old, fresh);
+  assertEqual(steps.map((s) => s.kind), ['remove', 'set']);
+  assert(L.sameSyncItems(runSteps(old, steps), fresh));
+});
+
 // ---- report ----
 const failed = results.filter((r) => !r.ok);
 const summary = `${failed.length ? 'FAIL' : 'PASS'} ${failed.length ? failed.length : results.length}`;

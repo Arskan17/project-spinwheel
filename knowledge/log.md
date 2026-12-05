@@ -1,6 +1,7 @@
 # Update log
 
 ## 2026-12-05
+* **Fix**: PR #9 review: a sync write did `set` before `remove`, and Chrome checks quotas per call, so a Replace with different ids could pass 512 entries or 100 KB halfway and be refused on every retry. New `syncWriteSteps` removes first when the in-between state wouldn't fit; 3 tests and a headless Replace check. See [extension sync](/features/chrome-sync.md).
 * **Fix**: PR #9 review: with the side panel and a tab on different sections, every refresh saved an unchanged copy carrying the window's own section, firing `storage` events back and forth forever (~200 saves and redraws in 2.5 s). Saves now happen only when something changed; headless loop check added. See [extension sync](/features/chrome-sync.md).
 * **Update**: PR #9 opened from `ao/project-spinwheel-7/extension-sync` with the 32-item cap, extension sync, the 7-section cap and the import dialogs (owner authorised publishing). [PR history](/workflows/git-and-prs.md) updated, including #8's merge on 2026-12-01.
 * **Update**: Owner decision: at most **7 sections** (7 × 65 sync entries ≤ 512). New section greyed out with a hint at 7; older data with more kept. See [sections](/features/sections.md), [decisions](/decisions.md).
