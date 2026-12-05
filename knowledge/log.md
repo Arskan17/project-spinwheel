@@ -1,5 +1,22 @@
 # Update log
 
+## 2026-12-05
+* **Fix**: PR #9 review: a sync write did `set` before `remove`, and Chrome checks quotas per call, so a Replace with different ids could pass 512 entries or 100 KB halfway and be refused on every retry. New `syncWriteSteps` removes first when the in-between state wouldn't fit; 3 tests and a headless Replace check. See [extension sync](/features/chrome-sync.md).
+* **Fix**: PR #9 review: with the side panel and a tab on different sections, every refresh saved an unchanged copy carrying the window's own section, firing `storage` events back and forth forever (~200 saves and redraws in 2.5 s). Saves now happen only when something changed; headless loop check added. See [extension sync](/features/chrome-sync.md).
+* **Update**: PR #9 opened from `ao/project-spinwheel-7/extension-sync` with the 32-item cap, extension sync, the 7-section cap and the import dialogs (owner authorised publishing). [PR history](/workflows/git-and-prs.md) updated, including #8's merge on 2026-12-01.
+* **Update**: Owner decision: at most **7 sections** (7 × 65 sync entries ≤ 512). New section greyed out with a hint at 7; older data with more kept. See [sections](/features/sections.md), [decisions](/decisions.md).
+* **Update**: A merge past 7 sections opens a per-section planner (merge into / replace / add as new / skip, live "N of 7"). Lists past 32 on import now offer **Import what fits** (with a report of what was left out and Copy) or Cancel, also for name lists. New `defaultImportPlan`, `checkImportPlan`, `applyImportPlan`, `fit` option; 13 tests. See [backup format](/architecture/backup-format.md).
+* **Creation**: [Roadmap](/roadmap.md) for future and deferred work (8+ sections, picking items on import, mode sync, Web Store route, clear done).
+
+## 2026-12-04
+* **Update**: [Extension sync](/features/chrome-sync.md) rebuilt for sections on the same branch (owner chose option A: build as for Chrome, record the Brave risk). One `chrome.storage.sync` entry per section and per project, full local copy always, three-way merge, Restored section for delete-vs-edit, Not synced banner. Manifest gets PR #5's `key` and `storage`. 20 sync tests; headless checks with a stand-in sync. Local commits only.
+* **Fix**: Found in the headless check: a blank install uploaded an empty "My projects" before the real data arrived; it now writes nothing until there's data.
+* **Fix**: Found in the headless check: a second window took the other's workspace without its sync base and deleted a just-synced project; the base is now saved inside `spinwheel:v2`. See [storage](/architecture/storage.md).
+* **Decision**: Brave sync risk recorded in [decisions](/decisions.md) and the README; unlisted Chrome Web Store listing noted as a possible later fix.
+* **Update**: Owner decision: at most 32 items per list (wheel, Working on & done) per section, everywhere. New `MAX_ITEMS`, `isFull`, `listsOverCap` in `logic.js`, 11 tests; blocked actions and refused imports explain themselves. See [data model](/architecture/data-model.md), [backup format](/architecture/backup-format.md), [decisions](/decisions.md). Branch `ao/project-spinwheel-7/extension-sync`, local only.
+* **Decision**: Spin/Swipe mode stays per computer, not synced; deferred, the owner will revisit. See [decisions](/decisions.md).
+* **Finding**: Researched whether Brave Sync carries `chrome.storage.sync`; not established, so extension sync waits for the owner. See [Chrome sync](/features/chrome-sync.md).
+
 ## 2026-11-29
 * **Update**: Projects can be [renamed in place](/features/editing-names.md), on the wheel (✎) and on tickets (Edit). New `renameItem` in `logic.js`, 6 tests. PR #8 from `ao/project-spinwheel-6/edit-items`, not merged yet.
 * **Fix**: Review of PR #8: on touch, tapping another row's button while editing a name lost the tap (focus moves after pointerup, so the redraw ran before the click). The blur-save now always redraws in a later task; see [editing names](/features/editing-names.md).

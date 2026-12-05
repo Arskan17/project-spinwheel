@@ -4,7 +4,7 @@ title: Project spinwheel
 description: A static web app (and Chrome extension) that spins a wheel of your projects to pick what to work on next.
 resource: https://github.com/Arskan17/project-spinwheel
 tags: [overview, onboarding]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T12:35:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T15:00:00Z }
 sources:
   - { id: readme, resource: ../README.md, title: README }
   - { id: design, resource: ../docs/superpowers/specs/2026-11-21-spinwheel-design.md, title: Original design spec }
@@ -28,6 +28,9 @@ each with its own wheel and tickets.[^readme]
 
 All data lives in the browser's localStorage. Website and extension have
 separate storage; [export and import](/architecture/backup-format.md) move data between them.
+The extension also [syncs between computers](/features/chrome-sync.md)
+through `chrome.storage.sync` (built 2026-12-04, not merged yet); the
+website never syncs. Each list holds at most 32 items (since 2026-12-04).
 
 # Ground rules
 

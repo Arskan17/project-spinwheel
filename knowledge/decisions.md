@@ -3,10 +3,11 @@ type: Decision Record
 title: Design decisions
 description: Choices already made for the spinwheel and the reasons, so new sessions don't reopen them.
 tags: [decisions, design]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T12:00:00Z }
 sources:
   - { id: design, resource: ../docs/superpowers/specs/2026-11-21-spinwheel-design.md, title: Original design spec }
   - { id: sections-session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections implementation session }
+  - { id: cap-session, resource: "owner brief in session project-spinwheel-7 (2026-12-04)", title: Cap and extension sync session }
 ---
 
 # Stack
@@ -56,5 +57,73 @@ sources:
 - Two windows (side panel + tab) may show different sections; a storage event
   keeps each window on its own section if it still exists.
 
+# Item cap (2026-12-04)[^cap-session]
+
+- Owner decision: **at most 32 items per list per section**: the wheel and
+  Working on & done count separately. Same on the website and the extension.
+- Enforced on add, pick (spin and swipe right), Back to wheel, name-list
+  import and merge. Never drops data silently:
+  - Older data over 32 is kept; only growing that list is blocked, with a
+    message saying how many to remove.
+  - Merge and name lists that don't fit were first refused as a whole
+    (2026-12-04); since 2026-12-05 they offer Import what fits or Cancel
+    (see below).
+  - Replace and a first import into a blank app load over-limit data as is,
+    so the extension migration (Export → Import) can't lose anything.
+- No ticket delete was added: Back to wheel + ✕ already frees a full pile.
+  A "clear done tickets" button is a possible follow-up.
+
+# Deferred: Spin/Swipe mode per computer (2026-12-04)[^cap-session]
+
+- Owner decision: the Spin/Swipe choice stays **per computer**
+  (`spinwheel:mode` in localStorage) and is **not synced**, even in the
+  extension, which now syncs everything else. Status: **deferred**; the
+  owner will revisit it later. Until then don't move it into synced
+  storage.
+
+# Extension sync (2026-12-04)[^cap-session]
+
+- **Target is Brave**, built as for normal Chrome on `chrome.storage.sync`
+  (owner's option A). Brave may not sync it: unpacked ("locally
+  installed") extensions may be excluded, there are open sync bugs, and
+  **Extensions** must be ticked on every device. Recorded as a known risk
+  with sources in [extension sync](/features/chrome-sync.md#brave-risk).
+  Possible later fix: an **unlisted Chrome Web Store** listing. No Brave
+  test extension was built (owner's call).
+- **One entry per section and per project**, not per section or per list:
+  better merging (a pick and a tick on two computers can't lose a
+  project) at the cost of the 512-entry cap (~7 full sections).
+- **Full local copy always**, in localStorage, with the sync base saved in
+  the same value. Sync failures never touch local data; they show
+  **Not synced** in a banner and retry after 60 s.
+- **Local unsynced changes win** in the three-way merge; otherwise last
+  write wins per entry. A delete loses to a concurrent edit (Restored
+  section) rather than dropping the edit.
+- A blank install writes nothing to sync until there's data, so new
+  computers don't upload an empty "My projects".
+- At first no section limit was added; on 2026-12-05 the owner capped
+  sections at 7 so the entry cap always fits (see below).
+- Active section stays per window; the website never syncs.
+
+# Section cap and import choices (2026-12-05)[^cap-session]
+
+- Owner decision: **at most 7 sections**, website and extension. Reason:
+  each section needs 1 sync entry plus up to 64 item entries; 7 × 65 = 455
+  ≤ 512, 8 × 65 = 520 > 512. "New section" is greyed out (focusable,
+  explained) at 7. Older data with more is kept; only adding is blocked.
+- Allowing 8+ sections is on the [roadmap](/roadmap.md): it needs another
+  sync layout, trading per-project merging for last-write-wins per section.
+- A merge past 7 sections opens a **planner** per incoming section (merge
+  into / replace / add as new / skip) instead of refusing. Replace keeps
+  the existing section's name and id. Two replacements of one section are
+  blocked; two merges into one are fine.
+- Lists past 32 on import: **Import what fits** (fill to 32 in file order,
+  then list what was left out, with Copy) or **Cancel**. This replaces the
+  2026-12-04 "refuse the whole import" rule. Duplicates never count.
+  Choosing items one by one is on the [roadmap](/roadmap.md).
+- Replace and a first import into a blank app still load the file as is
+  (migration safety).
+
 [^design]: Original design spec
 [^sections-session]: Sections implementation session
+[^cap-session]: Cap and extension sync session
