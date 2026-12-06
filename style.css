@@ -441,10 +441,10 @@ button { cursor: pointer; }
   --notch: 0.6rem;
   position: relative;
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto 1fr auto auto;
   align-items: center;
   gap: 0.9rem;
-  padding: 0.75rem 0.75rem 0.75rem 1.25rem;
+  padding: 0.75rem 0.5rem 0.75rem 1.25rem;
   background: var(--ticket);
   color: var(--ink);
   border-radius: 0.3rem;
@@ -1106,3 +1106,80 @@ button { cursor: pointer; }
   margin: 0.4rem 0 0.75rem;
   font-size: 0.9rem;
 }
+
+/* ---------- Deleting tickets ---------- */
+
+.pile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  margin-bottom: 0.75rem;
+}
+.pile-head h2 { margin-bottom: 0; }
+
+.clear-done {
+  padding: 0.3rem 0.7rem;
+  border: 2px solid rgb(201 195 238 / 0.55);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ticket);
+  font-size: 0.85rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.clear-done:hover { border-color: var(--haze); background: var(--booth-raised); }
+.clear-done[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.clear-done[aria-disabled="true"]:hover { border-color: rgb(201 195 238 / 0.55); background: transparent; }
+
+.clear-hint {
+  margin: -0.25rem 0 0.75rem;
+  color: var(--haze);
+  font-size: 0.85rem;
+}
+.clear-hint[hidden] { display: none; }
+
+.undo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+  padding: 0.55rem 0.6rem 0.55rem 0.9rem;
+  border: 2px solid var(--bulb);
+  border-radius: 0.5rem;
+  background: var(--booth-raised);
+}
+.undo[hidden] { display: none; }
+
+.undo-text {
+  flex: 1 1 12rem;
+  margin: 0;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.undo-btn {
+  padding: 0.35rem 0.9rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: var(--bulb);
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.ticket-remove {
+  align-self: stretch;
+  padding: 0 0.35rem;
+  border: 0;
+  border-radius: 0.3rem;
+  background: transparent;
+  color: rgb(35 28 72 / 0.7);
+  font-size: 1rem;
+}
+.ticket-remove:hover { background: rgb(35 28 72 / 0.1); color: var(--ink); }

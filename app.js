@@ -1,5 +1,6 @@
 import {
   addProject, removeProject, confirmPick, toggleDone, returnToWheel, renameItem, MAX_NAME_LENGTH,
+  deleteTickets, clearDone, restoreTickets,
   MAX_ITEMS, isFull, MAX_SECTIONS, sectionsFull,
   defaultImportPlan, checkImportPlan, applyImportPlan,
   WORKSPACE_KEY, loadWorkspace, saveWorkspace, activeSection, selectSection, updateSection,
@@ -33,6 +34,8 @@ const el = {
   form: $('add-form'), input: $('add-input'), addError: $('add-error'),
   wheelList: $('wheel-list'), wheelCount: $('wheel-count'),
   pileList: $('pile-list'), pileCount: $('pile-count'), pileEmpty: $('pile-empty'),
+  clearDone: $('clear-done'), clearHint: $('clear-hint'),
+  undo: $('undo'), undoText: $('undo-text'), undoBtn: $('undo-btn'),
   saveNote: $('save-note'), announce: $('announce'),
   dialog: $('result'), resultName: $('result-name'), keep: $('result-keep'), again: $('result-again'),
   exportBtn: $('export'), importBtn: $('import'), importFile: $('import-file'),
@@ -302,6 +305,7 @@ function render() {
     renderSections();
     renderWheelList();
     renderPile();
+    renderUndo();
   } finally {
     rendering = false;
   }
@@ -418,6 +422,12 @@ function renderWheelList() {
 
 function renderPile() {
   const doneCount = state.pile.filter((p) => p.done).length;
+  // Greyed out with nothing done, but still focusable so the reason can be
+  // heard and shown (see the Clear done handler).
+  el.clearDone.textContent = `Clear done (${doneCount})`;
+  el.clearDone.setAttribute('aria-disabled', String(!doneCount));
+  el.clearDone.title = doneCount ? `Delete the ${plural(doneCount, 'done ticket')} in this section` : el.clearHint.textContent;
+  if (doneCount) el.clearHint.hidden = true;
   el.pileCount.textContent = state.pile.length
     ? `${doneCount} of ${state.pile.length} done${isFull(state.pile) ? ' · full' : ''}`
     : '';
@@ -440,8 +450,13 @@ function renderPile() {
     back.dataset.id = p.id;
     back.setAttribute('aria-label', `Put ${p.name} back on the wheel`);
 
+    const remove = make('button', { type: 'button', className: 'ticket-remove', textContent: '✕', title: 'Delete ticket' });
+    remove.dataset.action = 'delete';
+    remove.dataset.id = p.id;
+    remove.setAttribute('aria-label', `Delete ticket ${p.name}`);
+
     const classes = ['ticket', p.done && 'done', p.id === arrivingId && 'arrive'].filter(Boolean);
-    return make('li', { className: classes.join(' ') }, [toggle, body, back]);
+    return make('li', { className: classes.join(' ') }, [toggle, body, back, remove]);
   }));
 }
 
@@ -988,6 +1003,141 @@ for (const type of ['pointerup', 'pointercancel']) {
     setTimeout(flushRender, 0);
   }, true);
 }
+
+// ---------- Deleting tickets, with Undo ----------
+// A delete is saved (and synced) at once; Undo puts the same tickets back.
+// One Undo notice at a time, for UNDO_MS. More deletes in the same section
+// join it (Undo restores them all, newest first); a delete in another
+// section makes the earlier one final. The notice survives switching
+// sections and names its section; Undo restores there. If that section is
+// deleted, the notice goes. The countdown pauses while the pointer or focus
+// is on the notice. Other windows and computers see the delete straight
+// away and the restore after Undo; only this window offers the Undo.
+
+const UNDO_MS = 10_000;
+let undo = null; // { sectionId, batches, count, label, timer, deadline, left }
+
+function startUndo(batch, label) {
+  if (undo && undo.sectionId !== ws.activeId) endUndo();
+  if (undo) {
+    undo.batches.push(batch);
+    undo.count += batch.items.length;
+    undo.label = `${plural(undo.count, 'ticket')} deleted`;
+  } else {
+    undo = { sectionId: ws.activeId, batches: [batch], count: batch.items.length, label };
+  }
+  armUndo(UNDO_MS);
+  renderUndo();
+}
+
+function armUndo(ms) {
+  clearTimeout(undo.timer);
+  undo.left = ms;
+  undo.deadline = Date.now() + ms;
+  undo.timer = setTimeout(() => endUndo(), ms);
+}
+
+function pauseUndo() {
+  if (!undo || undo.paused) return;
+  clearTimeout(undo.timer);
+  undo.left = Math.max(0, undo.deadline - Date.now());
+  undo.paused = true;
+}
+
+function resumeUndo() {
+  if (!undo || !undo.paused) return;
+  if (el.undo.matches(':hover') || el.undo.contains(document.activeElement)) return;
+  undo.paused = false;
+  armUndo(Math.max(undo.left, 3000)); // a moment to read it again
+}
+
+function endUndo() {
+  if (!undo) return;
+  clearTimeout(undo.timer);
+  const hadFocus = el.undo.contains(document.activeElement);
+  undo = null;
+  renderUndo();
+  if (hadFocus) el.clearDone.focus();
+}
+
+function renderUndo() {
+  if (undo && !ws.sections.some((s) => s.id === undo.sectionId)) {
+    clearTimeout(undo.timer);
+    undo = null;
+  }
+  el.undo.hidden = !undo;
+  if (!undo) return;
+  const section = ws.sections.find((s) => s.id === undo.sectionId);
+  el.undoText.textContent = `${undo.label} from “${section.name}”.`;
+}
+
+function doUndo() {
+  if (!undo) return;
+  const { sectionId, batches } = undo;
+  clearTimeout(undo.timer);
+  undo = null;
+  const section = ws.sections.find((s) => s.id === sectionId);
+  if (!section) {
+    renderUndo();
+    return;
+  }
+  let data = { wheel: section.wheel, pile: section.pile };
+  let restored = 0;
+  for (const batch of [...batches].reverse()) {
+    const r = restoreTickets(data, batch);
+    data = r.state;
+    restored += r.restored;
+  }
+  const where = sectionId === ws.activeId ? '' : ` in “${section.name}”`;
+  commitWs(updateSection(ws, sectionId, data), restored
+    ? `Undone: ${plural(restored, 'ticket')} back${where}.`
+    : 'Nothing to undo: those tickets are already back.');
+  const first = batches.flatMap((b) => b.items)[0];
+  const back = first && el.pileList.querySelector(`[data-action="delete"][data-id="${CSS.escape(first.id)}"]`);
+  (back ?? el.clearDone).focus();
+}
+
+el.undoBtn.addEventListener('click', doUndo);
+el.undo.addEventListener('pointerenter', pauseUndo);
+el.undo.addEventListener('pointerleave', () => setTimeout(resumeUndo, 0));
+el.undo.addEventListener('focusin', pauseUndo);
+el.undo.addEventListener('focusout', () => setTimeout(resumeUndo, 0));
+
+// Ctrl+Z / ⌘Z undoes a delete, except while typing in a field.
+document.addEventListener('keydown', (e) => {
+  if (!undo || e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+  if (document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  doUndo();
+});
+
+const UNDO_HINT = 'Undo with the Undo button or Ctrl+Z within 10 seconds.';
+
+el.clearDone.addEventListener('click', () => {
+  const { state: next, batch } = clearDone(state);
+  if (!batch) {
+    el.clearHint.hidden = false;
+    el.announce.textContent = el.clearHint.textContent;
+    return;
+  }
+  const n = batch.items.length;
+  commit(next, `Cleared ${plural(n, 'done ticket')}. ${UNDO_HINT}`);
+  startUndo(batch, `Cleared ${plural(n, 'done ticket')}`);
+  el.undoBtn.focus();
+});
+
+el.pileList.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-action="delete"]');
+  if (!btn) return;
+  const index = state.pile.findIndex((p) => p.id === btn.dataset.id);
+  const { state: next, batch } = deleteTickets(state, [btn.dataset.id]);
+  if (!batch) return;
+  const name = batch.items[0].name;
+  commit(next, `Deleted “${name}”. ${UNDO_HINT}`);
+  startUndo(batch, `Deleted “${name}”`);
+  focusAfterRemoval(el.pileList, '.ticket-remove', index, el.undoBtn);
+});
 
 el.pileList.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-action="back"]');
