@@ -866,7 +866,7 @@ function wheelFullText() {
 function pileFullText() {
   const n = state.pile.length;
   const size = n > MAX_ITEMS ? `has ${n} tickets, over the limit of ${MAX_ITEMS}` : `is full (${MAX_ITEMS} tickets)`;
-  return `Working on & done ${size}. Put tickets back on the wheel (and remove them there if you’re finished with them) before picking another.`;
+  return `Working on & done ${size}. Clear done tickets, delete one with ✕, or put one back on the wheel before picking another.`;
 }
 
 const LIST_NAMES = { wheel: 'on the wheel', pile: 'in Working on & done' };
