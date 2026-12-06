@@ -4,7 +4,7 @@ title: Extension sync
 description: The extension keeps its full local copy and syncs sections and projects across computers through chrome.storage.sync, one entry per section and per project.
 tags: [feature, chrome, brave, sync, extension]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T17:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-06T12:00:00Z }
 verified: { by: process:headless-chromium-check-with-fake-storage-sync, at: 2026-12-04T15:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
@@ -22,7 +22,7 @@ sources:
 ---
 
 Status `draft`: built 2026-12-04/05 on branch `ao/project-spinwheel-7/extension-sync`,
-in PR #9 (opened 2026-12-05, not merged yet). Not tested in a real browser
+merged into `main` with PR #9 on 2026-12-06. Not tested in a real browser
 across two computers.
 
 # History
@@ -144,6 +144,7 @@ them).
 | New sections, same name, on both | Both kept; one shown as "Name 2" (`uniqueName`) |
 | Same new project name on one wheel | Shown once (wheel names dedupe on load) |
 | Section deleted on A, its projects edited on B | Edited projects come back in "Restored section"; untouched ones stay deleted |
+| Ticket deleted / cleared on A (2026-12-06) | Its `i:` entry is removed; B drops it on refresh or next start (base had it, remote doesn't, B didn't change it), even if B was offline. Undo on A writes the same entries back. If B **changed** that ticket meanwhile (e.g. ticked it offline), the edit wins and it comes back, same rule as sections |
 | Reorders | No manual reorder exists; concurrent appends tie-break by id, same order everywhere |
 | Change arrives mid-spin | Applied after the result dialog closes |
 | Cap | Two computers can push a list to 33; kept as is, adding blocked (cap rule) |

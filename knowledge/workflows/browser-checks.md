@@ -3,7 +3,7 @@ type: Playbook
 title: Headless browser checks
 description: Driving the spinwheel in user-local headless Chromium (Playwright) for UI checks and screenshots, and the traps already hit.
 tags: [workflow, testing, playwright]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T16:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-06T12:00:00Z }
 sources:
   - { id: hc-readme, resource: ~/.local/share/headless-chromium/README.md, title: Headless Chromium setup notes }
   - { id: session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections session }
@@ -69,6 +69,15 @@ In `ctx.addInitScript`, wrap `Storage.prototype.setItem` to count writes of
 redraws; read the counters before and after one change, then again after a
 pause (must not move). Put the windows on **different sections**: that's
 what exposed the PR #9 save loop. Script: `/tmp/sw7/loop.mjs` (2026-12-05).
+
+# Timers (Undo countdown)
+
+Install a fake clock before `goto` (`await page.clock.install()`), then use
+`page.clock.runFor(ms)`, not `fastForward`: `fastForward` fires each due
+timer at most once, so timers set during the jump (e.g. the resume after
+focus leaves the Undo notice) don't run. Move the mouse away
+(`page.mouse.move(0, 0)`) first: after a click the pointer may rest on the
+notice, which correctly keeps it paused. Script: `/tmp/sw7/clear.mjs`.
 
 # Traps already hit[^session]
 

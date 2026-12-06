@@ -1,5 +1,10 @@
 # Update log
 
+## 2026-12-06
+* **Update**: [Deleting tickets](/features/spin-and-swipe.md#deleting-tickets-2026-12-06): "Clear done (N)" in the Working on & done header and a ✕ per ticket, open section only, deleted for good, 10 s Undo (button or Ctrl+Z) that restores exactly. New `deleteTickets`, `clearDone`, `restoreTickets`; 9 tests incl. sync removal and no resurrection. Branch `ao/project-spinwheel-7/clear-done`, local commits, not pushed.
+* **Update**: Removed "Clear done tickets" from the [roadmap](/roadmap.md); [decisions](/decisions.md) record the Undo behaviour (joined deletes, section switch, other windows, sync).
+* **Update**: PR #9 (cap, extension sync, 7-section cap, import dialogs) merged into `main` on 2026-12-06 04:51 UTC; [PR history](/workflows/git-and-prs.md) updated.
+
 ## 2026-12-05
 * **Fix**: PR #9 review: a sync write did `set` before `remove`, and Chrome checks quotas per call, so a Replace with different ids could pass 512 entries or 100 KB halfway and be refused on every retry. New `syncWriteSteps` removes first when the in-between state wouldn't fit; 3 tests and a headless Replace check. See [extension sync](/features/chrome-sync.md).
 * **Fix**: PR #9 review: with the side panel and a tab on different sections, every refresh saved an unchanged copy carrying the window's own section, firing `storage` events back and forth forever (~200 saves and redraws in 2.5 s). Saves now happen only when something changed; headless loop check added. See [extension sync](/features/chrome-sync.md).

@@ -10,7 +10,7 @@ and how to work on it, so a new session doesn't have to rediscover it. Format:
 
 * [Overview](overview.md) - What the app is, where it runs, and the ground rules (no build step, no dependencies).
 * [Design decisions](decisions.md) - Choices already made and why, so they aren't re-argued.
-* [Roadmap](roadmap.md) - Future and deferred work, with known tradeoffs (8+ sections, picking items on import, mode sync…).
+* [Roadmap](roadmap.md) - Future and deferred work, with known tradeoffs (8+ sections, picking items on import, mode sync, Web Store route).
 
 # Groups
 
