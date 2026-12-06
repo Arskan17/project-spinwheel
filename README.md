@@ -40,8 +40,8 @@ on the website and in the extension; they're what browser sync can hold
 - When the wheel is full, **Add** and **Back to wheel** say so; remove a
   project to make room.
 - When Working on & done is full, a note above the wheel says so and
-  spinning or swiping right won't pick. Put tickets back on the wheel (and
-  remove them there if you're finished with them) to make room.
+  spinning or swiping right won't pick. **Clear done** tickets, delete one
+  with **✕**, or put one back on the wheel to make room.
 - If a **Merge** or a name list would push a list over 32, the app says which
   section and list, and offers:
   - **Import what fits**: new projects are added until each list holds 32;
@@ -80,6 +80,30 @@ The switch above the wheel picks how you choose:
   you add mid-round join at the next shuffle.
 
 The app remembers which mode you used last.
+
+## Clear done tickets
+
+In **Working on & done**:
+
+- **Clear done (N)** in the header deletes every ticket ticked **Done** in
+  the section you're in. It's greyed out while nothing is done.
+- **✕** on a ticket deletes just that ticket.
+
+Deleted tickets are gone for good (they don't go back on the wheel), but for
+**10 seconds** an **Undo** notice appears above the tickets. **Undo** (or
+**Ctrl+Z** / **⌘Z** when you're not typing in a field) puts them back
+exactly as they were: same place, same done tick, same pick date.
+
+- Several deletes in the same section within those seconds share one Undo,
+  which brings them all back. A delete in another section ends the earlier
+  Undo.
+- The countdown pauses while the mouse is over the notice or it has
+  keyboard focus.
+- You can switch sections meanwhile; the notice says which section it's for
+  and Undo restores the tickets there. Deleting that section ends the Undo.
+- In the extension, the delete reaches your other windows and computers
+  straight away, and Undo brings the tickets back there too. Only the window
+  you deleted in shows the Undo.
 
 ## Backup and import
 

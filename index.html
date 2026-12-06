@@ -84,7 +84,15 @@
       </section>
 
       <section class="list-section" aria-labelledby="pile-heading">
-        <h2 id="pile-heading">Working on &amp; done <span class="count" id="pile-count">0</span></h2>
+        <div class="pile-head">
+          <h2 id="pile-heading">Working on &amp; done <span class="count" id="pile-count">0</span></h2>
+          <button type="button" class="clear-done" id="clear-done" aria-describedby="clear-hint">Clear done (0)</button>
+        </div>
+        <p class="clear-hint" id="clear-hint" hidden>Nothing is done yet. Tick a ticket’s Done box, then clear it here.</p>
+        <div class="undo" id="undo" hidden>
+          <p class="undo-text" id="undo-text"></p>
+          <button type="button" class="undo-btn" id="undo-btn" aria-describedby="undo-text">Undo</button>
+        </div>
         <p class="pile-empty" id="pile-empty">Picked projects land here as tickets.</p>
         <ul class="tickets" id="pile-list"></ul>
       </section>

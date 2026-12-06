@@ -3,7 +3,7 @@ type: Playbook
 title: Git and PRs
 description: Branch naming, commit style and PR history for the spinwheel repo, including the stacked-PR mistake to avoid.
 tags: [workflow, git, github]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T14:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-06T14:00:00Z }
 sources:
   - { id: gh, resource: "https://github.com/Arskan17/project-spinwheel/pulls?q=is%3Apr", title: Pull requests }
 ---
@@ -30,7 +30,8 @@ sources:
 | #6 | ao/project-spinwheel-5/sections | Sections, each with its own wheel and tickets | 2026-11-28 06:30 |
 | #7 | ao/project-spinwheel-5/okf-knowledge | This OKF knowledge bundle | 2026-11-28 06:31 |
 | #8 | ao/project-spinwheel-6/edit-items | [Editing names](/features/editing-names.md) in place | 2026-12-01 09:53 |
-| #9 | ao/project-spinwheel-7/extension-sync | 32-item cap, [extension sync](/features/chrome-sync.md), 7-section cap, import dialogs | open |
+| #9 | ao/project-spinwheel-7/extension-sync | 32-item cap, [extension sync](/features/chrome-sync.md), 7-section cap, import dialogs | 2026-12-06 04:51 |
+| #10 | ao/project-spinwheel-7/clear-done | Clear done, per-ticket ✕ and a 10 s Undo ([tickets](/features/spin-and-swipe.md)) | open |
 
 # Lesson: stacked PRs
 

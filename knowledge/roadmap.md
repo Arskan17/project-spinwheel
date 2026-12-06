@@ -3,7 +3,7 @@ type: Roadmap
 title: Roadmap
 description: Future work the owner has named or deferred, with the reasons and tradeoffs already known.
 tags: [roadmap, future]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-06T12:00:00Z }
 sources:
   - { id: owner, resource: "owner follow-ups in session project-spinwheel-7 (2026-12-04 and 2026-12-05)", title: Owner follow-ups }
 ---
@@ -34,10 +34,5 @@ owner will revisit. See [decisions](/decisions.md).
 If Brave Sync doesn't carry data for the unpacked extension, publishing it
 as an unlisted Web Store item may help; see the Brave risk in
 [extension sync](/features/chrome-sync.md#brave-risk).
-
-# Clear done tickets
-
-There's no ticket delete; a full Working on & done list is cleared with
-Back to wheel + ✕. A "clear done tickets" button would make that easier.
 
 [^owner]: Owner follow-ups

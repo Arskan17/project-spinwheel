@@ -3,7 +3,7 @@ type: Data Model
 title: Data model
 description: Shape of the workspace, sections, wheel items and tickets, and the rules each field follows.
 tags: [architecture, state, sections]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T17:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-06T12:00:00Z }
 sources:
   - { id: logic, resource: ../../logic.js, title: logic.js }
 ---
@@ -27,6 +27,7 @@ sources:
 
 A section's `{ wheel, pile }` is exactly the pre-sections state, so
 `addProject`, `removeProject`, `renameItem`, `confirmPick`, `toggleDone`,
+`deleteTickets`, `clearDone`, `restoreTickets` (2026-12-06),
 `returnToWheel`, `addNames` and `mergeBackup` all work on one section.
 `renameItem(state, id, name)` finds the id on the wheel or the pile and
 returns `{ state, error }` (`'empty'`, `'duplicate'`, `'missing'`); an
@@ -59,6 +60,14 @@ unchanged name returns the same state object (since 2026-11-29).[^logic]
 Merges compute the full result and report. Without `fit` they never
 truncate; with `fit` they stop at 32 and list every name left out, so no
 item is ever dropped silently.
+
+# Ticket delete functions (logic.js, 2026-12-06)
+
+| Function | Does |
+|---|---|
+| `deleteTickets(state, ids)` | Removes those tickets; returns `{ state, batch }`, batch `{ items: [{ id, name, done, pickedAt, index }], after: [ids left] }` or null |
+| `clearDone(state)` | `deleteTickets` for every `done` ticket |
+| `restoreTickets(state, batch)` | Exact positions when the pile still equals `batch.after`, else by `pickedAt` (newest first); skips ids already in the section; no cap. Returns `{ state, restored }` |
 
 # Sync functions (logic.js, 2026-12-04)
 

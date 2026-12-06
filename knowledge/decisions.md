@@ -3,11 +3,12 @@ type: Decision Record
 title: Design decisions
 description: Choices already made for the spinwheel and the reasons, so new sessions don't reopen them.
 tags: [decisions, design]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-06T12:00:00Z }
 sources:
   - { id: design, resource: ../docs/superpowers/specs/2026-11-21-spinwheel-design.md, title: Original design spec }
   - { id: sections-session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections implementation session }
   - { id: cap-session, resource: "owner brief in session project-spinwheel-7 (2026-12-04)", title: Cap and extension sync session }
+  - { id: clear-session, resource: "owner request in session project-spinwheel-7 (2026-12-06)", title: Clear done tickets session }
 ---
 
 # Stack
@@ -70,8 +71,8 @@ sources:
     (see below).
   - Replace and a first import into a blank app load over-limit data as is,
     so the extension migration (Export → Import) can't lose anything.
-- No ticket delete was added: Back to wheel + ✕ already frees a full pile.
-  A "clear done tickets" button is a possible follow-up.
+- At first no ticket delete was added (Back to wheel + ✕ freed a full
+  pile); on 2026-12-06 Clear done and a per-ticket ✕ came in (below).
 
 # Deferred: Spin/Swipe mode per computer (2026-12-04)[^cap-session]
 
@@ -124,6 +125,30 @@ sources:
 - Replace and a first import into a blank app still load the file as is
   (migration safety).
 
+# Deleting tickets (2026-12-06)[^clear-session]
+
+- Owner decisions: **Clear done** acts on the **open section only**;
+  cleared or ✕-deleted tickets are **deleted for good** (no archive, not
+  back to the wheel); the safety net is a **10 s Undo**, no confirm dialog;
+  the button lives in the Working on & done header as "Clear done (N)",
+  greyed out but accessible when nothing is done.
+- Delete first, undo by re-adding the same tickets (same ids, done,
+  pickedAt): the delete is saved and synced at once, so other windows and
+  computers never hold a "pending" state, and closing the window can't
+  leave a half-deleted list. Undo restores exact positions if nothing
+  changed, else by pick date; never twice.
+- One Undo at a time; deletes in the same section join it, a delete in
+  another section ends it. It survives switching sections (says which
+  section), ends when its section is deleted, and only the deleting window
+  shows it. Countdown pauses on hover/focus (WCAG 2.2.1 timing). Ctrl+Z
+  outside text fields.
+- Undo may push the pile past 32: restored tickets are the user's own data
+  (same rule as older over-limit data).
+- Sync: a deleted ticket is an `i:` entry removed; another computer that
+  didn't touch it drops it (no resurrection by the three-way merge); an
+  edit made there meanwhile wins, as for sections.
+
 [^design]: Original design spec
 [^sections-session]: Sections implementation session
 [^cap-session]: Cap and extension sync session
+[^clear-session]: Clear done tickets session
