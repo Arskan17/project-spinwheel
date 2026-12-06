@@ -3,7 +3,7 @@ type: Code Map
 title: Modules
 description: Which file does what in the spinwheel, and the rule that pure logic lives in logic.js and DOM code in app.js.
 tags: [architecture, files]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T15:00:00Z }
 sources:
   - { id: code, resource: ../../, title: Repository root }
 ---
@@ -14,8 +14,8 @@ sources:
 |---|---|
 | `index.html` | Markup: sections nav, stage (section head, mode switch, deck, wheel), side column (add form, lists, backup), dialogs |
 | `style.css` | All styles. Dark "ticket booth at dusk" look, see [visual design](/features/visual-design.md) |
-| `logic.js` | **Pure** functions, no DOM: item changes, sections, storage load/save, backup parsing, swipe deck, spin geometry |
-| `app.js` | Everything on the page: rendering, canvas wheel, spin animation, swipe drag, dialogs, export/import, section UI |
+| `logic.js` | **Pure** functions, no DOM: item changes, the 32-item cap, sections, storage load/save, sync entries and merging, backup parsing, swipe deck, spin geometry |
+| `app.js` | Everything on the page: rendering, canvas wheel, spin animation, swipe drag, dialogs, export/import, section UI, browser sync in the extension |
 | `tests.js`, `tests.html` | Tests for `logic.js` only. See [run and test](/workflows/run-and-test.md) |
 | `manifest.json`, `background.js` | Chrome extension (side panel). See [Chrome extension](/features/chrome-extension.md) |
 | `icons/`, `fonts/` | Wheel icon (SVG + PNG sizes), bundled Bricolage Grotesque + OFL licence |
@@ -42,6 +42,12 @@ sources:
 - `setBusy(true)` during a spin makes the side column and sections nav
   `inert`. The Spin button uses `aria-disabled`, not `disabled`, so it keeps
   keyboard focus.
+- `store(next)` saves locally (`saveLocal`, with `syncBase` in the
+  extension) and calls `queueSync()`; the sync code (`joinWith`,
+  `flushSync`, `refreshFromSync`) is in the "Browser sync" block. It starts
+  with a top-level `await startSync()` near the **end** of the module, after
+  every `let`/`const` it touches (earlier, it hit the temporal dead zone).
+  See [extension sync](/features/chrome-sync.md).
 - `resetView()` zeroes rotation and the swipe deck; called on section switch,
   new section, delete and replace-import.
 - Event handling is delegated on the lists via `data-action` / `data-id`.

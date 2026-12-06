@@ -1,9 +1,13 @@
 import {
   addProject, removeProject, confirmPick, toggleDone, returnToWheel, renameItem, MAX_NAME_LENGTH,
+  MAX_ITEMS, isFull, MAX_SECTIONS, sectionsFull,
+  defaultImportPlan, checkImportPlan, applyImportPlan,
   WORKSPACE_KEY, loadWorkspace, saveWorkspace, activeSection, selectSection, updateSection,
   addSection, renameSection, removeSection, isEmptySection, isBlankWorkspace,
-  exportWorkspace, exportFileName, parseAnyBackup, mergeBackup, mergeWorkspace,
+  exportWorkspace, exportFileName, parseAnyBackup, mergeBackup,
   parseNameList, addNames,
+  syncItemsOnly, toSyncItems, syncWriteSteps, sameSyncItems, joinSync,
+  syncUsage, syncProblem, loadSyncBase, SYNC_QUOTA_BYTES, SYNC_MAX_KEYS,
   drawCard,
   pickIndex, targetRotation, indexAtPointer, sliceColors, easeOutCubic,
 } from './logic.js';
@@ -23,6 +27,7 @@ const FLY_MS = 260;
 
 const $ = (id) => document.getElementById(id);
 const el = {
+  pickNote: $('pick-note'), syncWarn: $('sync-warn'),
   wheel: $('wheel'), canvas: $('wheel-canvas'), pointer: $('pointer'), spin: $('spin'),
   empty: $('wheel-empty'), side: $('side'),
   form: $('add-form'), input: $('add-input'), addError: $('add-error'),
@@ -41,11 +46,32 @@ const el = {
   sectionDialog: $('section-dialog'), sectionForm: $('section-form'), sectionLead: $('section-dialog-lead'),
   sectionName: $('section-name'), sectionError: $('section-error'), sectionSave: $('section-save'),
   deleteDialog: $('delete-dialog'), deleteTitle: $('delete-title'), deleteText: $('delete-text'),
+  sectionLimit: $('section-limit'),
+  planDialog: $('plan-dialog'), planLead: $('plan-lead'), planCount: $('plan-count'),
+  planList: $('plan-list'), planImport: $('plan-import'),
+  fitDialog: $('fit-dialog'), fitText: $('fit-text'),
+  skippedDialog: $('skipped-dialog'), skippedTitle: $('skipped-title'), skippedText: $('skipped-text'),
+  skippedCopy: $('skipped-copy'), copyStatus: $('copy-status'),
 };
 
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const dateFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+
+// In the extension the workspace also lives in chrome.storage.sync, so it
+// follows you to your other computers (see "Browser sync" below). The full
+// copy in localStorage is always kept. The website has no sync.
+let syncArea = (() => { try { return globalThis.chrome?.storage?.sync ?? null; } catch { return null; } })();
+let synced = {};          // what browser sync held when this window last caught up
+let joined = false;       // false until there's something to sync (see joinWith)
+let syncChain = Promise.resolve();
+let syncWrites = 0;       // bumps when a write starts, so reads that overlap one get redone
+let syncPending = 0;      // writes queued or in flight
+let refreshDue = false;   // a refresh was held back by a write; run it when writes settle
+let remoteWaiting = false; // a change from elsewhere arrived mid-spin or mid-swipe
+let retryTimer = null;
+let backoff = false;      // after a refused write, retry on a timer instead of at once
+let localSaved = true;
 
 // The workspace holds every section; `state` is the active one's { wheel, pile }.
 let ws = loadWorkspace(storage);
@@ -88,11 +114,178 @@ function commitWs(next, message) {
 function store(next) {
   ws = next;
   state = activeSection(ws);
-  const saved = saveWorkspace(storage, ws);
-  el.saveNote.textContent = saved
-    ? 'Saved in this browser.'
-    : 'This browser blocks saving, so changes last only until you close the tab.';
-  el.saveNote.classList.toggle('warn', !saved);
+  saveLocal();
+  if (syncArea) queueSync();
+  else setSaveNote(localSaved ? NOTE_LOCAL : NOTE_NOT_SAVED, !localSaved);
+}
+
+// The local copy, plus (in the extension, once joined) the sync base it
+// matches, in one write.
+function saveLocal() {
+  localSaved = saveWorkspace(storage, ws, syncArea && joined ? synced : null);
+}
+
+const NOTE_LOCAL = 'Saved in this browser.';
+const NOTE_NOT_SAVED = 'Not saved: this browser blocks saving, so changes last only until you close the tab.';
+const NOTE_SYNCED = 'Saved on this computer and in browser sync.';
+const NOTE_NO_SYNC = 'Saved on this computer only: browser sync isn’t available here.';
+
+function setSaveNote(text, warn) {
+  el.saveNote.textContent = text;
+  el.saveNote.classList.toggle('warn', warn);
+  // Problems also show at the top, where the side panel always shows them.
+  el.syncWarn.textContent = warn ? text : '';
+  el.syncWarn.hidden = !warn;
+}
+
+// ---------- Browser sync (extension only) ----------
+
+const kb = (bytes) => Math.ceil(bytes / 1024);
+
+function syncFailText(problem, items) {
+  const kept = 'Everything is still saved on this computer.';
+  if (!localSaved) return NOTE_NOT_SAVED;
+  if (problem === 'keys') {
+    return `Not synced: too many projects for browser sync (${syncUsage(items).keys} entries, ${SYNC_MAX_KEYS} at most). ${kept} Remove old tickets or a section to sync again.`;
+  }
+  if (problem === 'bytes') {
+    return `Not synced: browser sync is full (${kb(syncUsage(items).bytes)} KB of ${kb(SYNC_QUOTA_BYTES)} KB). ${kept} Remove old tickets or a section, or shorten long names, to sync again.`;
+  }
+  if (problem === 'item') return `Not synced: one entry is too big for browser sync. ${kept}`;
+  return `Not synced: browser sync refused the change (too many changes a minute, or it’s full). ${kept} Trying again in a minute.`;
+}
+
+function syncOk() {
+  setSaveNote(localSaved ? NOTE_SYNCED : NOTE_NOT_SAVED, !localSaved);
+}
+
+// Merge the local copy with what browser sync holds. With a saved base
+// (this computer synced before) it's entry by entry, so local changes that
+// never reached sync survive; the first time, local data is merged in like
+// Import → Merge. A blank local workspace with nothing in sync stays
+// unjoined and writes nothing, so a fresh install never uploads an empty
+// section before the data from your other computers arrives.
+// Returns false (not joined), 'same' or 'changed'.
+function joinWith(remote) {
+  const wasJoined = joined;
+  const base = joined ? synced : loadSyncBase(storage);
+  if (!base && isBlankWorkspace(ws) && !Object.keys(remote).length) return false;
+  const next = joinSync(ws, remote, base);
+  const baseSame = wasJoined && sameSyncItems(synced, remote);
+  joined = true;
+  synced = remote;
+  const same = sameSyncItems(toSyncItems(ws), toSyncItems(next)) && next.activeId === ws.activeId;
+  if (!same) {
+    if (next.activeId !== ws.activeId) resetView();
+    ws = next;
+    state = activeSection(ws);
+  }
+  // Save only when something changed. The saved value carries this window's
+  // activeId, so saving an unchanged copy would still fire a storage event
+  // in another window on another section, which refreshes and saves its
+  // own activeId back: an endless loop (PR #9 review).
+  if (!same || !baseSame) saveLocal();
+  return same ? 'same' : 'changed';
+}
+
+async function startSync() {
+  let remote;
+  try {
+    remote = syncItemsOnly(await syncArea.get(null));
+  } catch {
+    syncArea = null;
+    setSaveNote(NOTE_NO_SYNC, false);
+    return;
+  }
+  joinWith(remote);
+  queueSync();
+}
+
+// Writes run one at a time, each from the latest workspace.
+function queueSync() {
+  syncPending++;
+  syncChain = syncChain.then(flushSync).finally(() => {
+    syncPending--;
+    if (!syncPending && refreshDue) {
+      refreshDue = false;
+      refreshFromSync();
+    }
+  });
+}
+
+// Write only the entries that changed.
+async function flushSync() {
+  if (!syncArea) return;
+  if (!joined) {
+    let remote;
+    try { remote = syncItemsOnly(await syncArea.get(null)); } catch { return; }
+    const joinedNow = joinWith(remote);
+    if (!joinedNow) {
+      syncOk(); // nothing to sync yet
+      return;
+    }
+    if (joinedNow === 'changed') render();
+  }
+  const desired = toSyncItems(ws, synced);
+  const problem = syncProblem(desired);
+  if (problem) {
+    setSaveNote(syncFailText(problem, desired), true);
+    return;
+  }
+  // Usually set then remove; remove first when old and new together would
+  // go over the quota (see syncWriteSteps).
+  const steps = syncWriteSteps(synced, desired);
+  if (!steps.length) {
+    syncOk();
+    return;
+  }
+  syncWrites++;
+  try {
+    for (const step of steps) {
+      if (step.kind === 'set') {
+        await syncArea.set(step.items);
+        synced = { ...synced, ...step.items };
+      } else {
+        await syncArea.remove(step.keys);
+        const gone = new Set(step.keys);
+        synced = Object.fromEntries(Object.entries(synced).filter(([k]) => !gone.has(k)));
+      }
+    }
+    saveLocal();
+    syncOk();
+  } catch {
+    setSaveNote(syncFailText(null), true);
+    refreshDue = true; // learn what sync actually holds before the next try
+    backoff = true;    // but don't retry straight away: rate limits last a minute
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => { backoff = false; queueSync(); }, 60_000);
+  }
+}
+
+// Catch up after another computer, tab or the side panel changed something.
+// Runs only when no write is in flight, so it never reads a halfway write.
+async function refreshFromSync() {
+  if (!syncArea) return;
+  if (syncPending) { refreshDue = true; return; }
+  if (spinning || flying) { remoteWaiting = true; return; }
+  const seen = syncWrites;
+  let remote;
+  try { remote = syncItemsOnly(await syncArea.get(null)); } catch { return; }
+  if (syncPending) { refreshDue = true; return; }
+  if (seen !== syncWrites) { refreshFromSync(); return; }
+  if (spinning || flying) { remoteWaiting = true; return; }
+  const result = joinWith(remote);
+  if (!result) return;
+  if (result === 'changed') render();
+  // Local changes that sync doesn't have yet. After a refused write the
+  // retry timer (or your next change) does this instead.
+  if (!backoff) queueSync();
+}
+
+function catchUpAfterBusy() {
+  if (!remoteWaiting) return;
+  remoteWaiting = false;
+  refreshFromSync();
 }
 
 // ---------- Rendering ----------
@@ -124,6 +317,9 @@ function render() {
   el.spin.disabled = n === 0;
   el.spin.setAttribute('aria-disabled', String(spinning));
   el.empty.hidden = n > 0;
+  // A full Working on & done list blocks picking; say so where you pick.
+  el.pickNote.hidden = !(n && isFull(state.pile));
+  el.pickNote.textContent = pileFullText();
   renderMode();
   renderCard();
   drawWheel();
@@ -181,6 +377,13 @@ function renderSections() {
   }));
   el.sectionTitle.textContent = active.name;
   el.sectionDelete.hidden = ws.sections.length < 2;
+  // At the section limit "New section" is greyed out but stays focusable,
+  // so keyboard and screen-reader users still reach the explanation.
+  const full = sectionsFull(ws);
+  el.sectionNew.setAttribute('aria-disabled', String(full));
+  el.sectionLimit.hidden = !full;
+  el.sectionLimit.textContent = full ? sectionLimitText() : '';
+  el.sectionNew.title = full ? sectionLimitText() : '';
   revealActiveSection();
 }
 
@@ -197,7 +400,8 @@ function revealActiveSection() {
 
 function renderWheelList() {
   const colors = sliceColors(state.wheel.length, PAINTS.length);
-  el.wheelCount.textContent = state.wheel.length;
+  el.wheelCount.textContent = isFull(state.wheel)
+    ? `${state.wheel.length} · full` : state.wheel.length;
   el.wheelList.replaceChildren(...state.wheel.map((p, i) => {
     const swatch = make('span', { className: 'swatch' });
     swatch.style.background = PAINTS[colors[i]];
@@ -215,7 +419,7 @@ function renderWheelList() {
 function renderPile() {
   const doneCount = state.pile.filter((p) => p.done).length;
   el.pileCount.textContent = state.pile.length
-    ? `${doneCount} of ${state.pile.length} done`
+    ? `${doneCount} of ${state.pile.length} done${isFull(state.pile) ? ' · full' : ''}`
     : '';
   el.pileEmpty.hidden = state.pile.length > 0;
   el.pileList.replaceChildren(...state.pile.map((p) => {
@@ -295,6 +499,12 @@ function decide(accept) {
   const id = cardId;
   const picked = state.wheel.find((p) => p.id === id);
   if (!picked) return;
+  if (accept && isFull(state.pile)) {
+    el.card.classList.add('settle');
+    setDrag(0);
+    el.announce.textContent = pileFullText();
+    return;
+  }
   const hadFocus = el.deck.contains(document.activeElement);
   flying = true;
   setDrag(accept ? 1 : -1); // shows the stamp even from a button press
@@ -320,6 +530,7 @@ function decide(accept) {
     }
     if (cardId) dealAnimation();
     if (hadFocus) (cardId ? el.card : el.input).focus();
+    catchUpAfterBusy();
   }, reducedMotion.matches ? 0 : FLY_MS);
 }
 
@@ -528,6 +739,10 @@ function tickPointer() {
 function spin() {
   const n = state.wheel.length;
   if (spinning || n === 0 || el.dialog.open) return;
+  if (isFull(state.pile)) {
+    el.announce.textContent = pileFullText();
+    return;
+  }
 
   const index = pickIndex(n, rand);
   const pickedId = state.wheel[index].id;
@@ -562,7 +777,10 @@ function finishSpin(pickedId, to) {
   setBusy(false);
   render();
   const picked = state.wheel.find((p) => p.id === pickedId);
-  if (!picked) return;
+  if (!picked) {
+    catchUpAfterBusy();
+    return;
+  }
   el.resultName.textContent = picked.name;
   el.dialog.dataset.id = pickedId;
   el.dialog.showModal();
@@ -577,6 +795,10 @@ el.keep.addEventListener('click', () => {
   const picked = state.wheel.find((p) => p.id === id);
   el.dialog.close();
   if (!picked) return;
+  if (isFull(state.pile)) { // filled up in another window meanwhile
+    el.announce.textContent = pileFullText();
+    return;
+  }
   arrivingId = id;
   commit(confirmPick(state, id, Date.now()), `${picked.name} moved to working on and done.`);
   arrivingId = null;
@@ -586,6 +808,12 @@ el.keep.addEventListener('click', () => {
 el.again.addEventListener('click', () => {
   el.dialog.close();
   spin();
+});
+
+// A change from elsewhere that came in during the spin waits until the
+// result dialog is closed, so the pick still refers to the wheel you saw.
+el.dialog.addEventListener('close', () => {
+  if (!spinning) catchUpAfterBusy();
 });
 
 el.form.addEventListener('submit', (e) => {
@@ -600,12 +828,33 @@ el.form.addEventListener('submit', (e) => {
     el.addError.textContent = `“${typed.trim()}” is already on the wheel.`;
     return;
   }
+  if (error === 'full') {
+    el.addError.textContent = wheelFullText();
+    return;
+  }
   el.addError.textContent = '';
   el.input.value = '';
   commit(next, `${next.wheel.at(-1).name} added to the wheel.`);
 });
 
 el.input.addEventListener('input', () => { el.addError.textContent = ''; });
+
+// ---------- The 32-item cap ----------
+
+function wheelFullText() {
+  const n = state.wheel.length;
+  return n > MAX_ITEMS
+    ? `This wheel has ${n} projects, over the limit of ${MAX_ITEMS}. Remove ${n - MAX_ITEMS + 1} before adding more.`
+    : `The wheel is full: ${MAX_ITEMS} projects at most. Remove one to make room.`;
+}
+
+function pileFullText() {
+  const n = state.pile.length;
+  const size = n > MAX_ITEMS ? `has ${n} tickets, over the limit of ${MAX_ITEMS}` : `is full (${MAX_ITEMS} tickets)`;
+  return `Working on & done ${size}. Put tickets back on the wheel (and remove them there if you’re finished with them) before picking another.`;
+}
+
+const LIST_NAMES = { wheel: 'on the wheel', pile: 'in Working on & done' };
 
 function focusAfterRemoval(list, selector, index, fallback) {
   const items = list.querySelectorAll(selector);
@@ -745,6 +994,11 @@ el.pileList.addEventListener('click', (e) => {
   if (!btn) return;
   const index = state.pile.findIndex((p) => p.id === btn.dataset.id);
   const name = state.pile[index]?.name;
+  if (isFull(state.wheel)) {
+    el.addError.textContent = `${name} can’t go back: ${wheelFullText()}`;
+    el.announce.textContent = el.addError.textContent;
+    return;
+  }
   commit(returnToWheel(state, btn.dataset.id), `${name} is back on the wheel.`);
   focusAfterRemoval(el.pileList, '.back', index, el.input);
 });
@@ -837,12 +1091,163 @@ function importBackup(text) {
   el.importDialog.showModal();
 }
 
-function mergeStatus(added, skipped, addedSections = 0) {
-  if (!added && !addedSections) return 'Nothing new: everything in that backup is already here.';
+function mergeStatus(added, already, addedSections = 0, leftOut = 0) {
+  const out = leftOut ? ` Left out ${leftOut} that didn’t fit.` : '';
+  if (!added && !addedSections) return `Nothing new: everything in that backup is already here.${out}`;
   const sections = addedSections ? ` in ${plural(addedSections, 'new section')}` : '';
-  const already = skipped ? ` ${skipped} ${skipped === 1 ? 'was' : 'were'} already here.` : '';
-  return `Added ${plural(added, 'project')}${sections} from the backup.${already}`;
+  const here = already ? ` ${already} ${already === 1 ? 'was' : 'were'} already here.` : '';
+  return `Added ${plural(added, 'project')}${sections} from the backup.${here}${out}`;
 }
+
+const countItems = (s) => s.wheel.length + s.pile.length;
+const countLeftOut = (skipped) => skipped.reduce((n, g) => n + g.names.length, 0);
+
+// ---- Lists over 32: ask, then "Import what fits" ----
+// `attempt(fit)` works out an import without changing anything and returns
+// { over, skipped, commit(), status }. Without `fit` and nothing over the
+// cap it's committed straight away; otherwise the fit dialog asks first.
+let pendingFit = null;
+
+function tryImport(attempt) {
+  const r = attempt(false);
+  if (!r.over.length) {
+    r.commit();
+    setStatus(r.status);
+    el.importBtn.focus();
+    return;
+  }
+  pendingFit = attempt;
+  const parts = r.over.map((o) => `“${o.name}” would have ${o.count} ${LIST_NAMES[o.list]}`);
+  el.fitText.textContent = `${parts.join('; ')}. Each list holds at most ${MAX_ITEMS}. `
+    + `Import what fits adds new projects until each list is full and shows what was left out. Cancel changes nothing.`;
+  el.fitDialog.returnValue = '';
+  el.fitDialog.showModal();
+}
+
+el.fitDialog.addEventListener('close', () => {
+  const attempt = pendingFit;
+  pendingFit = null;
+  if (!attempt) return;
+  if (el.fitDialog.returnValue !== 'fit') {
+    setStatus('Import cancelled. Nothing was changed.');
+    el.importBtn.focus();
+    return;
+  }
+  const r = attempt(true);
+  r.commit();
+  setStatus(r.status, r.skipped.length > 0);
+  if (r.skipped.length) showSkipped(r.skipped);
+  else el.importBtn.focus();
+});
+
+function skippedReport(skipped) {
+  return skipped.map((g) => `${g.name} · ${g.list === 'wheel' ? 'On the wheel' : 'Working on & done'}\n`
+    + g.names.map((n) => `- ${n}`).join('\n')).join('\n\n');
+}
+
+function showSkipped(skipped) {
+  const n = countLeftOut(skipped);
+  el.skippedTitle.textContent = `${plural(n, 'project')} didn’t fit`;
+  el.skippedText.value = skippedReport(skipped);
+  el.copyStatus.textContent = '';
+  el.skippedDialog.returnValue = '';
+  el.skippedDialog.showModal();
+}
+
+el.skippedCopy.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(el.skippedText.value);
+    el.copyStatus.textContent = 'Copied.';
+  } catch {
+    // No clipboard access (e.g. plain http): select it for Ctrl+C instead.
+    el.skippedText.focus();
+    el.skippedText.select();
+    el.copyStatus.textContent = 'Selected: press Ctrl+C (⌘C on a Mac) to copy.';
+  }
+});
+
+el.skippedDialog.addEventListener('close', () => el.importBtn.focus());
+
+// ---- Merging a backup with sections ----
+
+function mergeWithPlan(incoming, plan) {
+  const considered = plan.filter((p) => p.action !== 'skip')
+    .reduce((n, p) => n + countItems(incoming.sections.find((s) => s.id === p.id)), 0);
+  tryImport((fit) => {
+    const r = applyImportPlan(ws, incoming, plan, { fit });
+    const leftOut = countLeftOut(r.skipped);
+    return {
+      over: r.over,
+      skipped: r.skipped,
+      commit: () => commitWs(r.ws),
+      status: mergeStatus(r.added, considered - r.added - leftOut, r.addedSections, leftOut),
+    };
+  });
+}
+
+// Too many sections: one row per incoming section with a choice of where
+// it goes, a live count, and Import enabled only when the result fits.
+let pendingPlan = null;
+const planValue = (p) => (p.action === 'merge' || p.action === 'replace' ? `${p.action}:${p.target}` : p.action);
+
+function openPlanDialog(incoming, plan) {
+  pendingPlan = { incoming, plan: plan.map((p) => ({ ...p })) };
+  el.planLead.textContent = `This backup has ${plural(incoming.sections.length, 'section')}, and you can have at most `
+    + `${MAX_SECTIONS}. For each one, choose to merge it into one of yours, replace one of yours with it, `
+    + `add it as a new section, or skip it.`;
+  el.planList.replaceChildren(...incoming.sections.map((inc, i) => {
+    const select = make('select', { id: `plan-${i}` });
+    select.dataset.index = i;
+    const option = (value, text) => make('option', { value, textContent: text });
+    select.append(
+      make('optgroup', { label: 'Merge into' }, ws.sections.map((s) => option(`merge:${s.id}`, `Merge into “${s.name}”`))),
+      make('optgroup', { label: 'Replace' }, ws.sections.map((s) => option(`replace:${s.id}`, `Replace “${s.name}”`))),
+      option('new', 'Add as a new section'),
+      option('skip', 'Skip'),
+    );
+    select.value = planValue(pendingPlan.plan[i]);
+    const label = make('label', { htmlFor: select.id }, [
+      `“${inc.name}”`,
+      make('span', { className: 'plan-meta', textContent: describe(inc) }),
+    ]);
+    return make('li', {}, [label, select]);
+  }));
+  updatePlanCount();
+  el.planDialog.returnValue = '';
+  el.planDialog.showModal();
+}
+
+function updatePlanCount() {
+  const { count, error } = checkImportPlan(ws, pendingPlan.plan);
+  let text = `${count} of ${MAX_SECTIONS} sections`;
+  if (error === 'sections') text += ' — too many. Skip some, or merge them into your sections.';
+  else if (error === 'replace-twice') text += ' — two sections would replace the same one. Pick a different choice for one.';
+  else if (error) text += ' — choose a section for each row.';
+  else if (count > MAX_SECTIONS) text += ' (you already had more; no new ones are added)';
+  el.planCount.textContent = text;
+  el.planCount.classList.toggle('warn', Boolean(error));
+  el.planImport.disabled = Boolean(error);
+}
+
+el.planList.addEventListener('change', (e) => {
+  const select = e.target.closest('select');
+  if (!select || !pendingPlan) return;
+  const [action, target = null] = select.value.split(/:(.*)/s);
+  pendingPlan.plan[Number(select.dataset.index)] = { ...pendingPlan.plan[select.dataset.index], action, target };
+  updatePlanCount();
+});
+
+el.planDialog.addEventListener('close', () => {
+  const pending = pendingPlan;
+  pendingPlan = null;
+  if (!pending) return;
+  if (el.planDialog.returnValue !== 'import' || checkImportPlan(ws, pending.plan).error) {
+    setStatus('Import cancelled. Nothing was changed.');
+    el.importBtn.focus();
+    return;
+  }
+  mergeWithPlan(pending.incoming, pending.plan);
+});
 
 el.importDialog.addEventListener('close', () => {
   const parsed = pendingImport;
@@ -851,27 +1256,37 @@ el.importDialog.addEventListener('close', () => {
   const choice = el.importDialog.returnValue;
   if (choice !== 'replace' && choice !== 'merge') {
     setStatus('Import cancelled.');
+    el.importBtn.focus();
   } else if (parsed.kind === 'single') {
     const incoming = parsed.state;
     const name = activeSection(ws).name;
     if (choice === 'replace') {
       commit(incoming);
       setStatus(`Replaced “${name}” with the backup: ${describe(incoming)}.`);
-    } else {
-      const { state: next, added } = mergeBackup(state, incoming);
-      commit(next);
-      setStatus(mergeStatus(added, incoming.wheel.length + incoming.pile.length - added));
+      el.importBtn.focus();
+      return;
     }
+    tryImport((fit) => {
+      const r = mergeBackup(state, incoming, { fit });
+      const skipped = ['wheel', 'pile'].filter((l) => r.skipped[l].length)
+        .map((list) => ({ name, list, names: r.skipped[list] }));
+      const leftOut = countLeftOut(skipped);
+      return {
+        over: r.over.map((list) => ({ name, list, count: r.state[list].length })),
+        skipped,
+        commit: () => commit(r.state),
+        status: mergeStatus(r.added, countItems(incoming) - r.added - leftOut, 0, leftOut),
+      };
+    });
   } else if (choice === 'replace') {
     replaceWorkspace(parsed.ws);
     setStatus(`Replaced with the backup: ${describeWs(parsed.ws)}.`);
+    el.importBtn.focus();
   } else {
-    const total = parsed.ws.sections.reduce((n, s) => n + s.wheel.length + s.pile.length, 0);
-    const { ws: next, added, addedSections } = mergeWorkspace(ws, parsed.ws);
-    commitWs(next);
-    setStatus(mergeStatus(added, total - added, addedSections));
+    const plan = defaultImportPlan(ws, parsed.ws);
+    if (checkImportPlan(ws, plan).error === 'sections') openPlanDialog(parsed.ws, plan);
+    else mergeWithPlan(parsed.ws, plan);
   }
-  el.importBtn.focus();
 });
 
 function importNames(text, csv) {
@@ -880,14 +1295,24 @@ function importNames(text, csv) {
     setStatus('No project names found in that file.', true);
     return;
   }
-  const { state: next, added, skipped } = addNames(state, names);
-  const where = `the “${activeSection(ws).name}” wheel`;
-  if (!added) {
+  const section = activeSection(ws).name;
+  const where = `the “${section}” wheel`;
+  const first = addNames(state, names);
+  if (!first.added && !first.full) {
     setStatus(`Nothing new: ${names.length === 1 ? 'that project is' : `all ${names.length} are`} already on ${where}.`);
     return;
   }
-  commit(next);
-  setStatus(`Added ${plural(added, 'project')} to ${where}.${skipped ? ` Skipped ${skipped} already on it.` : ''}`);
+  tryImport((fit) => {
+    const r = addNames(state, names);
+    const already = r.skipped ? ` Skipped ${r.skipped} already on it.` : '';
+    const out = r.full ? ` Left out ${r.full} that didn’t fit.` : '';
+    return {
+      over: !fit && r.full ? [{ name: section, list: 'wheel', count: state.wheel.length + r.added + r.full }] : [],
+      skipped: r.full ? [{ name: section, list: 'wheel', names: r.fullNames }] : [],
+      commit: () => { if (r.added) commit(r.state); },
+      status: `Added ${plural(r.added, 'project')} to ${where}.${already}${out}`,
+    };
+  });
 }
 
 // ---------- Sections ----------
@@ -926,8 +1351,19 @@ el.sectionList.addEventListener('click', (e) => {
 // One dialog names a new section or renames the current one.
 let sectionDialogMode = 'new';
 
+function sectionLimitText() {
+  const n = ws.sections.length;
+  return n > MAX_SECTIONS
+    ? `You have ${n} sections; ${MAX_SECTIONS} is the most. Delete ${n - MAX_SECTIONS + 1} to add another.`
+    : `${MAX_SECTIONS} sections is the most. Delete one to add another.`;
+}
+
 function openSectionDialog(dialogMode) {
   if (spinning) return;
+  if (dialogMode === 'new' && sectionsFull(ws)) {
+    el.announce.textContent = sectionLimitText();
+    return;
+  }
   sectionDialogMode = dialogMode;
   const renaming = dialogMode === 'rename';
   el.sectionLead.textContent = renaming ? 'Rename section' : 'New section';
@@ -950,9 +1386,9 @@ el.sectionForm.addEventListener('submit', (e) => {
   const r = renaming ? renameSection(ws, ws.activeId, typed) : addSection(ws, typed);
   if (r.error) {
     e.preventDefault();
-    el.sectionError.textContent = r.error === 'empty'
-      ? 'Give the section a name first.'
-      : `There’s already a section called “${typed.trim()}”.`;
+    el.sectionError.textContent = r.error === 'empty' ? 'Give the section a name first.'
+      : r.error === 'full' ? sectionLimitText()
+        : `There’s already a section called “${typed.trim()}”.`;
     el.sectionName.focus();
     return;
   }
@@ -998,15 +1434,39 @@ if (location.protocol === 'chrome-extension:'
   $('open-tab').hidden = false;
 }
 
+// Load from browser sync, then keep the side panel, tabs and other
+// computers in step through it.
+if (syncArea) await startSync();
+if (syncArea) {
+  state = activeSection(ws);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'sync' && Object.keys(changes).some((k) => k.startsWith('s:') || k.startsWith('i:'))) {
+      refreshFromSync();
+    }
+  });
+}
+
 // Keep two open tabs (or the side panel and a tab) in step.
 window.addEventListener('storage', (e) => {
   if (e.key !== WORKSPACE_KEY || spinning) return;
   // Each window keeps showing its own section if it still exists.
   const fresh = selectSection(loadWorkspace(storage), ws.activeId);
+  // In the extension the other window saved the sync base its copy matches;
+  // take both, or its older copy would look like local deletions here.
+  const base = syncArea ? loadSyncBase(storage) : null;
+  const sameData = sameSyncItems(toSyncItems(ws), toSyncItems(fresh)) && fresh.activeId === ws.activeId;
+  const sameBase = !base || (joined && sameSyncItems(synced, base));
+  // The other window only changed which section it shows: nothing to do.
+  if (sameData && sameBase) return;
   if (fresh.activeId !== ws.activeId) resetView();
   ws = fresh;
   state = activeSection(ws);
-  render();
+  if (base) {
+    synced = base;
+    joined = true;
+  }
+  if (!sameData) render();
+  if (syncArea && !sameBase) refreshFromSync();
 });
 
 new ResizeObserver(resizeCanvas).observe(el.wheel);
