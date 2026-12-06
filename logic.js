@@ -67,6 +67,50 @@ export function returnToWheel(state, id) {
   };
 }
 
+// ---- Deleting tickets (with undo) ----
+// Deleting removes tickets for good; the caller keeps the returned `batch`
+// for a short while so Undo can put them back exactly. A batch is
+// { items: [{ id, name, done, pickedAt, index }], after: [ids left] }.
+
+export function deleteTickets(state, ids) {
+  const gone = new Set(ids);
+  const items = [];
+  state.pile.forEach((p, index) => { if (gone.has(p.id)) items.push({ ...p, index }); });
+  if (!items.length) return { state, batch: null };
+  const pile = state.pile.filter((p) => !gone.has(p.id));
+  return { state: { ...state, pile }, batch: { items, after: pile.map((p) => p.id) } };
+}
+
+// Delete every ticket marked done.
+export function clearDone(state) {
+  return deleteTickets(state, state.pile.filter((p) => p.done).map((p) => p.id));
+}
+
+// Put a batch back. If the pile is as the delete left it, every ticket goes
+// back to its exact place; if it changed meanwhile (a new pick, another
+// window), each goes in by pickedAt, newest first. Tickets whose id is
+// already in the section (wheel or pile) are not added twice. The cap is not
+// applied: these are the user's own tickets coming back.
+export function restoreTickets(state, batch) {
+  if (!batch) return { state, restored: 0 };
+  const here = new Set([...state.wheel, ...state.pile].map((p) => p.id));
+  const items = batch.items.filter((p) => !here.has(p.id));
+  if (!items.length) return { state, restored: 0 };
+  const strip = ({ id, name, done, pickedAt }) => ({ id, name, done, pickedAt });
+  const pile = [...state.pile];
+  const unchanged = pile.length === batch.after.length && pile.every((p, i) => p.id === batch.after[i])
+    && items.length === batch.items.length;
+  if (unchanged) {
+    for (const p of [...items].sort((a, b) => a.index - b.index)) pile.splice(p.index, 0, strip(p));
+  } else {
+    for (const p of items) {
+      const at = pile.findIndex((q) => q.pickedAt < p.pickedAt);
+      pile.splice(at < 0 ? pile.length : at, 0, strip(p));
+    }
+  }
+  return { state: { ...state, pile }, restored: items.length };
+}
+
 // Fix a project's name, on the wheel or on a ticket. Same cleaning as adding;
 // a wheel name must stay unique on the wheel (case-insensitive, itself
 // excluded, so changing only the case is fine). Tickets keep done/pickedAt.

@@ -1017,6 +1017,92 @@ test('syncWriteSteps: Replace past 100 KB (but under 512 entries) removes first'
   assert(L.sameSyncItems(runSteps(old, steps), fresh));
 });
 
+// ---- Deleting tickets ----
+
+const pileOf = (...specs) => ({ wheel: [{ id: 'w', name: 'On wheel' }],
+  pile: specs.map(([id, done, t]) => ({ id, name: id.toUpperCase(), done, pickedAt: t })) });
+
+test('deleteTickets removes by id and records positions', () => {
+  const s = pileOf(['a', false, 50], ['b', true, 40], ['c', false, 30]);
+  const r = L.deleteTickets(s, ['b']);
+  assertEqual(r.state.pile.map((p) => p.id), ['a', 'c']);
+  assertEqual(r.batch, { items: [{ id: 'b', name: 'B', done: true, pickedAt: 40, index: 1 }], after: ['a', 'c'] });
+  assertEqual(r.state.wheel, s.wheel, 'wheel untouched');
+  assert(L.deleteTickets(s, ['nope']).state === s && L.deleteTickets(s, ['nope']).batch === null);
+});
+
+test('clearDone deletes only done tickets', () => {
+  const s = pileOf(['a', true, 50], ['b', false, 40], ['c', true, 30], ['d', false, 20]);
+  const r = L.clearDone(s);
+  assertEqual(r.state.pile.map((p) => p.id), ['b', 'd']);
+  assertEqual(r.batch.items.map((p) => [p.id, p.index]), [['a', 0], ['c', 2]]);
+  assertEqual(L.clearDone(pileOf(['x', false, 1])).batch, null);
+});
+
+test('restoreTickets puts a batch back exactly (order, done, pickedAt)', () => {
+  const s = pileOf(['a', true, 50], ['b', false, 50], ['c', true, 30], ['d', false, 70]);
+  const r = L.clearDone(s);
+  assertEqual(L.restoreTickets(r.state, r.batch), { state: s, restored: 2 });
+});
+
+test('restoreTickets after a later change goes in by pickedAt and skips ids already back', () => {
+  const s = pileOf(['a', true, 50], ['b', false, 40], ['c', true, 30]);
+  const r = L.clearDone(s);
+  const changed = { ...r.state, pile: [{ id: 'n', name: 'N', done: false, pickedAt: 99 }, ...r.state.pile] };
+  const back = L.restoreTickets(changed, r.batch);
+  assertEqual(back.state.pile.map((p) => p.id), ['n', 'a', 'b', 'c']);
+  assertEqual(back.restored, 2);
+  const alreadyA = { ...r.state, pile: [{ id: 'a', name: 'A', done: true, pickedAt: 50 }, ...r.state.pile] };
+  assertEqual(L.restoreTickets(alreadyA, r.batch).state.pile.map((p) => p.id), ['a', 'b', 'c']);
+  const onWheel = { ...r.state, wheel: [...r.state.wheel, { id: 'c', name: 'C' }] };
+  assertEqual(L.restoreTickets(onWheel, r.batch).restored, 1, 'not a second copy of something now on the wheel');
+});
+
+test('two batches undone newest first restore the original pile', () => {
+  const s = pileOf(['a', false, 60], ['b', true, 50], ['c', false, 40], ['d', true, 30]);
+  const one = L.deleteTickets(s, ['c']);
+  const two = L.clearDone(one.state);
+  let back = L.restoreTickets(two.state, two.batch).state;
+  back = L.restoreTickets(back, one.batch).state;
+  assertEqual(back, s);
+});
+
+test('restoreTickets may pass the 32 cap (the user’s own tickets coming back)', () => {
+  const s = { wheel: [], pile: tickets(32) };
+  const r = L.deleteTickets(s, ['T-0']);
+  const refilled = { ...r.state, pile: [{ id: 'new', name: 'New', done: false, pickedAt: 9999 }, ...r.state.pile] };
+  assertEqual(L.restoreTickets(refilled, r.batch).state.pile.length, 33);
+});
+
+test('a deleted ticket is removed from browser sync', () => {
+  const ws = syncWs();
+  const before = L.toSyncItems(ws);
+  const after = L.updateSection(ws, 'a', L.clearDone(ws.sections[0]).state);
+  assertEqual(L.syncWriteSteps(before, L.toSyncItems(after, before)), [{ kind: 'remove', keys: ['i:a:p1'] }]);
+});
+
+test('a delete synced from another computer is not resurrected by the merge', () => {
+  const ws = syncWs();
+  const base = L.toSyncItems(ws);
+  const remote = L.toSyncItems(L.updateSection(ws, 'a', L.deleteTickets(ws.sections[0], ['p1', 'p2']).state), base);
+  // Here nothing changed: the tickets go.
+  const merged = L.joinSync(ws, remote, base);
+  assertEqual(merged.sections[0].pile, []);
+  assertEqual(L.fromSyncItems(L.rebaseSync(L.toSyncItems(ws, base), base, remote), 'a').sections[0].pile, []);
+  // Edited here while it was deleted there: the edit wins (same rule as sections).
+  const ticked = L.updateSection(ws, 'a', L.toggleDone(ws.sections[0], 'p2'));
+  assertEqual(L.joinSync(ticked, remote, base).sections[0].pile.map((p) => p.id), ['p2']);
+});
+
+test('undo writes the same sync entries back', () => {
+  const ws = syncWs();
+  const before = L.toSyncItems(ws);
+  const r = L.clearDone(ws.sections[0]);
+  const cleared = L.toSyncItems(L.updateSection(ws, 'a', r.state), before);
+  const undone = L.toSyncItems(L.updateSection(ws, 'a', L.restoreTickets(r.state, r.batch).state), cleared);
+  assert(L.sameSyncItems(undone, before));
+});
+
 // ---- report ----
 const failed = results.filter((r) => !r.ok);
 const summary = `${failed.length ? 'FAIL' : 'PASS'} ${failed.length ? failed.length : results.length}`;
