@@ -1,7 +1,7 @@
 # Update log
 
 ## 2026-12-06
-* **Update**: [Deleting tickets](/features/spin-and-swipe.md#deleting-tickets-2026-12-06): "Clear done (N)" in the Working on & done header and a ✕ per ticket, open section only, deleted for good, 10 s Undo (button or Ctrl+Z) that restores exactly. New `deleteTickets`, `clearDone`, `restoreTickets`; 9 tests incl. sync removal and no resurrection. Branch `ao/project-spinwheel-7/clear-done`, local commits, not pushed.
+* **Update**: [Deleting tickets](/features/spin-and-swipe.md#deleting-tickets-2026-12-06): "Clear done (N)" in the Working on & done header and a ✕ per ticket, open section only, deleted for good, 10 s Undo (button or Ctrl+Z) that restores exactly. New `deleteTickets`, `clearDone`, `restoreTickets`; 9 tests incl. sync removal and no resurrection. Branch `ao/project-spinwheel-7/clear-done`, PR #10 (open).
 * **Update**: Removed "Clear done tickets" from the [roadmap](/roadmap.md); [decisions](/decisions.md) record the Undo behaviour (joined deletes, section switch, other windows, sync).
 * **Update**: PR #9 (cap, extension sync, 7-section cap, import dialogs) merged into `main` on 2026-12-06 04:51 UTC; [PR history](/workflows/git-and-prs.md) updated.
 
