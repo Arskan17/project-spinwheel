@@ -3,10 +3,11 @@ type: Playbook
 title: Headless browser checks
 description: Driving the spinwheel in user-local headless Chromium (Playwright) for UI checks and screenshots, and the traps already hit.
 tags: [workflow, testing, playwright]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-06T12:00:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-10T21:30:00Z }
 sources:
   - { id: hc-readme, resource: ~/.local/share/headless-chromium/README.md, title: Headless Chromium setup notes }
   - { id: session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections session }
+  - { id: themes, resource: "session project-spinwheel-8 (2026-12-10)", title: Theme picker session }
 ---
 
 # Setup
@@ -79,6 +80,49 @@ focus leaves the Undo notice) don't run. Move the mouse away
 (`page.mouse.move(0, 0)`) first: after a click the pointer may rest on the
 notice, which correctly keeps it paused. Script: `/tmp/sw7/clear.mjs`.
 
+# Themes: contrast, pixels, no flash (2026-12-10)[^themes]
+
+Scripts lived in `/tmp/sw8/scripts/` (tmpfs, gone after a reboot; the
+ideas are what matter).
+
+- **State driver** (`states.mjs`): one function walks the app through 21
+  states (main, hub focused, picker open, both rename errors, Undo notice,
+  swipe card with both stamps, result / section / delete / import / fit /
+  skipped dialogs, 7 sections with disabled New section and Clear done,
+  the import planner valid and invalid, empty wheel, full pile) and calls
+  a `visit` callback at each. Reused by everything below. Stub
+  `crypto.getRandomValues` in an init script so a spin lands the same way
+  every run.
+- **Contrast audit** (`audit.mjs`): at each state, in the page, for every
+  visible text node, input value, placeholder and `::before`/`::after`
+  text: take the computed colour, composite it over the real backgrounds
+  up the tree (opacity included; page-level text is checked on both `page`
+  and `glow`), and compare with 4.5:1, or 3:1 for text ≥ 24 px or bold
+  ≥ 18.66 px. Then focus every control and compare its ring (outline,
+  inset shadow or border) with what it lies on, 3:1; the hub's ring is
+  compared with every slice paint. About 1,100 text checks and 206 rings
+  per theme and width. Canvas labels aren't DOM text: `tests.js` checks
+  ink on every paint instead.
+- **Pixel diff against `main`** (`pixdiff.mjs`): `git archive origin/main`
+  into a folder, serve both, screenshot each state full-page in both, and
+  compare in a browser canvas (no image library here). Group changed
+  pixels into regions and name the element under each with
+  `elementsFromPoint`; that turns "31,254 pixels differ" into a short list
+  of elements. Hide a new control with `addStyleTag` first.
+- **No flash** (`picker.mjs`): an init script records `--page` on `<html>`
+  the moment `<body>` appears and at the first animation frame; both must
+  already be the saved theme. Then block `app.js` with `page.route` and
+  check the page, the picker's name and the `theme-color` meta are right
+  with only the head script.
+- **Applied at once**: click a radio and read a canvas pixel inside the
+  same `page.evaluate`, so no frame can pass in between.
+- **Extension policy**: `page.route` the HTML and add the header
+  `content-security-policy: script-src 'self'; object-src 'self'`, listen
+  for `securitypolicyviolation`. Headless shell can't load a real
+  extension, so the side panel itself is still a manual check.
+- **Contact sheet** (`sheet.mjs`): screenshots as data URLs in a small
+  HTML grid, then one full-page screenshot of that.
+
 # Traps already hit[^session]
 
 - `.section-pick >> text=Work` also matches "working" in another pill's meta
@@ -95,4 +139,17 @@ notice, which correctly keeps it paused. Script: `/tmp/sw7/clear.mjs`.
   then selects the text instead, so check the status text, not the clipboard.
 
 [^hc-readme]: Headless Chromium setup notes
+- A script `el.focus()` only shows `:focus-visible` after a real key press
+  in that page; press Tab (or an arrow key) first, or every ring reads as
+  "none".
+- `innerText` applies `text-transform`, so an uppercase label comes back as
+  "THEME"; compare `textContent` or the accessible name.
+- Text from `::before`/`::after` is part of the accessible name
+  (`getByRole('radio', { name })` then misses); use `content: "✓" / ""`.
+- Chrome's computed colours for `color-mix()` come back as
+  `color(srgb r g b / a)`, not `rgb()`; parse both.
+- Building an object with `{ ...counters, theme: … }` silently replaced a
+  counter of the same name; give test counters distinct names.
+
 [^session]: Sections session
+[^themes]: Theme picker session

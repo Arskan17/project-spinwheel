@@ -3,12 +3,13 @@ type: Decision Record
 title: Design decisions
 description: Choices already made for the spinwheel and the reasons, so new sessions don't reopen them.
 tags: [decisions, design]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-06T12:00:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-10T21:30:00Z }
 sources:
   - { id: design, resource: ../docs/superpowers/specs/2026-11-21-spinwheel-design.md, title: Original design spec }
   - { id: sections-session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections implementation session }
   - { id: cap-session, resource: "owner brief in session project-spinwheel-7 (2026-12-04)", title: Cap and extension sync session }
   - { id: clear-session, resource: "owner request in session project-spinwheel-7 (2026-12-06)", title: Clear done tickets session }
+  - { id: theme-session, resource: "owner brief in session project-spinwheel-8 (2026-12-10)", title: Theme picker session }
 ---
 
 # Stack
@@ -148,7 +149,42 @@ sources:
   didn't touch it drops it (no resurrection by the three-way merge); an
   edit made there meanwhile wins, as for sections.
 
+# Colour themes (2026-12-10)[^theme-session]
+
+- Owner brief: a **theme picker** with signature palettes, a first version
+  "for now": Ticket Booth (default) plus Catppuccin Mocha, Tokyo Night,
+  Dracula, Nord, Gruvbox Dark and Rosé Pine. A theme is a palette, **not**
+  a light/dark toggle; all seven are dark. Light variants are on the
+  [roadmap](/roadmap.md).
+- **Official colours only**, read from each project's own source. Where a
+  dark palette has nothing dark enough for text on a light card, a
+  published colour is mixed with the theme's ink, in the open, in
+  `themes.js`.
+- **One registry, in JS** (`themes.js`), applied as CSS variables on
+  `<html>`. Not per-theme CSS blocks: the canvas, the picker's swatches
+  and the tests all need the values, and a second copy in CSS would drift.
+- It is a plain script in `<head>`, not a module and not inline: it must
+  run before first paint, and extension pages forbid inline scripts.
+- **Tickets stay paper** in every theme (light card, dark ink), to keep
+  the ticket idea readable; see [visual design](/features/visual-design.md).
+- **Per computer**, own key `spinwheel:theme`, like Spin/Swipe mode: not
+  in the workspace, sync or backups. Syncing it is on the
+  [roadmap](/roadmap.md), next to mode sync.
+- The picker is a button plus **native radio buttons**, not a custom
+  listbox: less code, and the keyboard and screen-reader behaviour comes
+  from the browser. A native `<select>` can't show swatches.
+- **AA beats "exactly as before".** The brief asked for Ticket Booth to
+  look exactly as it did and for every theme to meet AA, including
+  disabled and hint text and focus rings. Ticket Booth missed AA in a few
+  places, so those got the smallest change that reaches it (listed in
+  [visual design](/features/visual-design.md)); everything else is
+  pixel-identical. Reported to the owner as a decision they can reverse.
+- Extension needs **Chrome 122** now (was 116): the dialog backdrop takes
+  its colour from a theme variable, and `::backdrop` inherits variables
+  only from 122.
+
 [^design]: Original design spec
 [^sections-session]: Sections implementation session
 [^cap-session]: Cap and extension sync session
 [^clear-session]: Clear done tickets session
+[^theme-session]: Theme picker session

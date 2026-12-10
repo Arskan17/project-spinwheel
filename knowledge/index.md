@@ -10,12 +10,12 @@ and how to work on it, so a new session doesn't have to rediscover it. Format:
 
 * [Overview](overview.md) - What the app is, where it runs, and the ground rules (no build step, no dependencies).
 * [Design decisions](decisions.md) - Choices already made and why, so they aren't re-argued.
-* [Roadmap](roadmap.md) - Future and deferred work, with known tradeoffs (8+ sections, picking items on import, mode sync, Web Store route).
+* [Roadmap](roadmap.md) - Future and deferred work, with known tradeoffs (8+ sections, picking items on import, mode and theme sync, light themes, Web Store route).
 
 # Groups
 
 * [Architecture](architecture/) - Modules, data model, storage keys and the backup file format.
-* [Features](features/) - Behaviour of sections, spin and swipe, tickets, the Chrome extension and the look.
+* [Features](features/) - Behaviour of sections, spin and swipe, tickets, the Chrome extension, and the look with its colour themes.
 * [Workflows](workflows/) - Running, testing, headless browser checks, git branches and PRs.
 
 # History

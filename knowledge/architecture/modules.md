@@ -3,7 +3,7 @@ type: Code Map
 title: Modules
 description: Which file does what in the spinwheel, and the rule that pure logic lives in logic.js and DOM code in app.js.
 tags: [architecture, files]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T15:00:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-10T21:30:00Z }
 sources:
   - { id: code, resource: ../../, title: Repository root }
 ---
@@ -12,11 +12,12 @@ sources:
 
 | File | Role |
 |---|---|
-| `index.html` | Markup: sections nav, stage (section head, mode switch, deck, wheel), side column (add form, lists, backup), dialogs |
-| `style.css` | All styles. Dark "ticket booth at dusk" look, see [visual design](/features/visual-design.md) |
+| `index.html` | Markup: masthead with the theme picker, sections nav, stage (section head, mode switch, deck, wheel), side column (add form, lists, backup), dialogs |
+| `style.css` | All styles. Writes no colour out: everything comes from the theme's variables, see [visual design](/features/visual-design.md) |
+| `themes.js` | The colour themes (one object of tokens each) and `resolveTheme`, `loadTheme`, `saveTheme`, `cssVars`, `applyTheme`. A **plain script**, loaded in `<head>` before the stylesheet so the saved theme is there before first paint (extension pages forbid inline scripts). Exposes `globalThis.SpinwheelThemes` |
 | `logic.js` | **Pure** functions, no DOM: item changes, the 32-item cap, sections, storage load/save, sync entries and merging, backup parsing, swipe deck, spin geometry |
 | `app.js` | Everything on the page: rendering, canvas wheel, spin animation, swipe drag, dialogs, export/import, section UI, browser sync in the extension |
-| `tests.js`, `tests.html` | Tests for `logic.js` only. See [run and test](/workflows/run-and-test.md) |
+| `tests.js`, `tests.html` | Tests for `logic.js` and the theme registry in `themes.js`. See [run and test](/workflows/run-and-test.md) |
 | `manifest.json`, `background.js` | Chrome extension (side panel). See [Chrome extension](/features/chrome-extension.md) |
 | `icons/`, `fonts/` | Wheel icon (SVG + PNG sizes), bundled Bricolage Grotesque + OFL licence |
 | `docs/superpowers/` | Original design spec and plan from 2026-11-21 |
@@ -50,6 +51,10 @@ sources:
   See [extension sync](/features/chrome-sync.md).
 - `resetView()` zeroes rotation and the swipe deck; called on section switch,
   new section, delete and replace-import.
+- `theme` is the theme object on screen (from `SpinwheelThemes`); the
+  canvas draws with it. `showTheme(id)` applies a theme and repaints the
+  canvas **without** `render()`; `chooseTheme(id)` is the user's pick and
+  also saves and announces. The picker code is the "Theme picker" block.
 - Event handling is delegated on the lists via `data-action` / `data-id`.
 - `editing` (`{ id, value, error }`) is the open name editor; `render()`
   draws it in place of the name and refocuses it if it had focus. `store()`
