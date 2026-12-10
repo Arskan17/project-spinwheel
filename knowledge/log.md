@@ -1,13 +1,14 @@
 # Update log
 
 ## 2026-12-10
-* **Creation**: Colour themes and a theme picker: Ticket Booth (default) plus Catppuccin Mocha, Tokyo Night, Dracula, Nord, Gruvbox Dark and Rosé Pine, from the projects' published palettes. New `themes.js` (registry, loaded in `<head>` before first paint), 16 tests (123 total). `style.css` writes no colour out any more; the canvas draws from the theme. See [visual design](/features/visual-design.md). Branch `ao/theme-picker/theme-picker`, local commits only.
+* **Creation**: Colour themes and a theme picker: Ticket Booth (default) plus Catppuccin Mocha, Tokyo Night, Dracula, Nord, Gruvbox Dark and Rosé Pine, from the projects' published palettes. New `themes.js` (registry, loaded in `<head>` before first paint), 16 tests (123 total). `style.css` writes no colour out any more; the canvas draws from the theme. See [visual design](/features/visual-design.md). Branch `ao/theme-picker/theme-picker`, PR #11 (open; the owner authorised publishing on 2026-12-10, not to be merged by the session).
 * **Update**: New key `spinwheel:theme`, per computer, outside the workspace, sync and backups; other windows follow through the `storage` event without a redraw or a write. See [storage](/architecture/storage.md).
 * **Decision**: Tickets stay paper in every theme; one JS registry instead of per-theme CSS; radios for the picker; AA wins where it clashed with "Ticket Booth exactly as before" (ten small changes, listed in [visual design](/features/visual-design.md#what-changed-in-ticket-booth-2026-12-10)). See [decisions](/decisions.md).
 * **Update**: [Roadmap](/roadmap.md) gains "Theme in sync" and "Light theme variants".
 * **Update**: Extension 1.2.0 needs Chrome 122 (themed `::backdrop`). See [Chrome extension](/features/chrome-extension.md).
 * **Finding**: Today's Ticket Booth was below AA in seven places (placeholder 3.99, disabled buttons 3.08 / 3.80 / 2.67, done ticket name 4.04, blue slice label 4.40, hub focus ring 1.7–3.0 on slices), found by the new headless contrast audit. See [browser checks](/workflows/browser-checks.md).
 * **Finding**: `manifest.json` on `main` lists only the `sidePanel` permission, although the README and [Chrome extension](/features/chrome-extension.md) say `sidePanel` and `storage`. Without `storage`, `chrome.storage.sync` is undefined in the installed extension and it falls back to "Saved on this computer only". Not changed in the theme work; reported to the owner.
+* **Update**: PR #11 opened with every Ticket Booth change listed, so the owner can overrule single items; the owner confirmed the AA-first rule the same day. [PR history](/workflows/git-and-prs.md) updated.
 * **Update**: PR #10 (Clear done) merged into `main` on 2026-12-06 23:34 UTC; [PR history](/workflows/git-and-prs.md) updated.
 
 ## 2026-12-06

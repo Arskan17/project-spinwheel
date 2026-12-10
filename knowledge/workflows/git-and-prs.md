@@ -32,7 +32,7 @@ sources:
 | #8 | ao/project-spinwheel-6/edit-items | [Editing names](/features/editing-names.md) in place | 2026-12-01 09:53 |
 | #9 | ao/project-spinwheel-7/extension-sync | 32-item cap, [extension sync](/features/chrome-sync.md), 7-section cap, import dialogs | 2026-12-06 04:51 |
 | #10 | ao/project-spinwheel-7/clear-done | Clear done, per-ticket ✕ and a 10 s Undo ([tickets](/features/spin-and-swipe.md)) | 2026-12-06 23:34 |
-| none yet | ao/theme-picker/theme-picker | [Colour themes](/features/visual-design.md) and the theme picker. Local commits only on 2026-12-10; the owner hasn't asked for a PR | not pushed |
+| #11 | ao/theme-picker/theme-picker | [Colour themes](/features/visual-design.md) and the theme picker | open |
 
 # Lesson: stacked PRs
 
