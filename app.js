@@ -13,11 +13,11 @@ import {
   pickIndex, targetRotation, indexAtPointer, sliceColors, easeOutCubic,
 } from './logic.js';
 
-const PAINTS = ['#EF5B3E', '#F2A541', '#2FA59A', '#4E86E4', '#B76AD4', '#7FBF5A'];
-const C = {
-  booth: '#2C2557', boothRaised: '#362E68', bulb: '#FFD166', bulbOff: '#5C4C3A',
-  ticket: '#F3E9D2', ink: '#231C48', dusk: '#1F1A3D',
-};
+// Colour themes: themes.js (loaded in <head>) holds the registry and has
+// already put the saved theme on the page. `theme` is the one showing; the
+// canvas takes its colours from it.
+const Themes = globalThis.SpinwheelThemes;
+let theme = Themes.current;
 const FONT = '"Bricolage Grotesque", system-ui, sans-serif';
 const TAU = Math.PI * 2;
 const SPIN_MS = 4500;
@@ -55,6 +55,7 @@ const el = {
   fitDialog: $('fit-dialog'), fitText: $('fit-text'),
   skippedDialog: $('skipped-dialog'), skippedTitle: $('skipped-title'), skippedText: $('skipped-text'),
   skippedCopy: $('skipped-copy'), copyStatus: $('copy-status'),
+  theme: $('theme'), themeButton: $('theme-button'), themeName: $('theme-name'), themeMenu: $('theme-menu'),
 };
 
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
@@ -403,12 +404,12 @@ function revealActiveSection() {
 }
 
 function renderWheelList() {
-  const colors = sliceColors(state.wheel.length, PAINTS.length);
+  const colors = sliceColors(state.wheel.length, Themes.PAINT_COUNT);
   el.wheelCount.textContent = isFull(state.wheel)
     ? `${state.wheel.length} · full` : state.wheel.length;
   el.wheelList.replaceChildren(...state.wheel.map((p, i) => {
     const swatch = make('span', { className: 'swatch' });
-    swatch.style.background = PAINTS[colors[i]];
+    swatch.style.background = `var(--paint-${colors[i] + 1})`; // follows the theme without a redraw
     const remove = make('button', {
       type: 'button', className: 'remove', textContent: '✕', title: 'Remove',
     });
@@ -631,7 +632,7 @@ function drawWheel(now = performance.now()) {
   // Frame with marquee bulbs. They chase while the wheel spins.
   ctx.beginPath();
   ctx.arc(cx, cx, R - 1, 0, TAU);
-  ctx.fillStyle = C.booth;
+  ctx.fillStyle = theme.panel;
   ctx.fill();
 
   const bulbs = 24;
@@ -641,8 +642,8 @@ function drawWheel(now = performance.now()) {
     const lit = chase === null || (k + chase) % 3 === 0;
     ctx.beginPath();
     ctx.arc(cx + Math.cos(a) * (R - rim / 2), cx + Math.sin(a) * (R - rim / 2), rim * 0.2, 0, TAU);
-    ctx.fillStyle = lit ? C.bulb : C.bulbOff;
-    ctx.shadowColor = lit ? 'rgb(255 209 102 / 0.8)' : 'transparent';
+    ctx.fillStyle = lit ? theme.accent : theme.bulbOff;
+    ctx.shadowColor = lit ? Themes.alpha(theme.accent, 0.8) : 'transparent';
     ctx.shadowBlur = lit ? rim * 0.5 : 0;
     ctx.fill();
   }
@@ -653,10 +654,10 @@ function drawWheel(now = performance.now()) {
   if (n === 0) {
     ctx.beginPath();
     ctx.arc(cx, cx, face, 0, TAU);
-    ctx.fillStyle = C.boothRaised;
+    ctx.fillStyle = theme.panelRaised;
     ctx.fill();
     ctx.setLineDash([R * 0.02, R * 0.03]);
-    ctx.strokeStyle = 'rgb(201 195 238 / 0.22)';
+    ctx.strokeStyle = Themes.alpha(theme.muted, 0.22);
     ctx.lineWidth = Math.max(1, R * 0.006);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * TAU - Math.PI / 2;
@@ -670,7 +671,7 @@ function drawWheel(now = performance.now()) {
   }
 
   const w = TAU / n;
-  const colors = sliceColors(n, PAINTS.length);
+  const colors = sliceColors(n, theme.paints.length);
   const startOf = (i) => -Math.PI / 2 + rotation + i * w;
 
   for (let i = 0; i < n; i++) {
@@ -678,12 +679,12 @@ function drawWheel(now = performance.now()) {
     ctx.moveTo(cx, cx);
     ctx.arc(cx, cx, face, startOf(i), startOf(i) + w);
     ctx.closePath();
-    ctx.fillStyle = PAINTS[colors[i]];
+    ctx.fillStyle = theme.paints[colors[i]];
     ctx.fill();
   }
 
   if (n > 1) {
-    ctx.strokeStyle = C.dusk;
+    ctx.strokeStyle = theme.page;
     ctx.lineWidth = Math.max(2, R * 0.008);
     for (let i = 0; i < n; i++) {
       const a = startOf(i);
@@ -693,7 +694,7 @@ function drawWheel(now = performance.now()) {
       ctx.stroke();
     }
     // Pegs the pointer clicks past.
-    ctx.fillStyle = C.ticket;
+    ctx.fillStyle = theme.card;
     for (let i = 0; i < n; i++) {
       const a = startOf(i);
       ctx.beginPath();
@@ -704,7 +705,7 @@ function drawWheel(now = performance.now()) {
 
   ctx.beginPath();
   ctx.arc(cx, cx, face, 0, TAU);
-  ctx.strokeStyle = C.ink;
+  ctx.strokeStyle = theme.ink;
   ctx.lineWidth = Math.max(2, R * 0.012);
   ctx.stroke();
 
@@ -713,7 +714,7 @@ function drawWheel(now = performance.now()) {
   const inner = R * 0.27;
   const room = outer - inner;
   const fontSize = Math.max(R * 0.034, Math.min(R * 0.068, w * face * 0.62 * 0.5));
-  ctx.fillStyle = C.ink;
+  ctx.fillStyle = theme.ink;
   ctx.textBaseline = 'middle';
   for (let i = 0; i < n; i++) {
     const mid = startOf(i) + w / 2;
@@ -1576,6 +1577,80 @@ el.deleteDialog.addEventListener('close', () => {
   commitWs(next, `${gone.name} deleted. Now in ${activeSection(next).name}.`);
   focusActiveSection();
 });
+
+// ---------- Theme picker ----------
+
+// A button that opens a short list of radio buttons, one per theme. Radios
+// bring arrow keys, "3 of 7" and "checked" for screen readers with them.
+const themeRadios = Themes.themes.map((t) => {
+  const radio = make('input', { type: 'radio', name: 'theme', value: t.id });
+  const chips = make('span', { className: 'theme-chips' },
+    [t.page, t.accent, t.paints[0], t.paints[2], t.card].map((color) => {
+      const chip = make('i');
+      chip.style.background = color;
+      return chip;
+    }));
+  chips.setAttribute('aria-hidden', 'true');
+  el.themeMenu.append(make('label', { className: 'theme-option' }, [radio, chips, make('span', { textContent: t.name })]));
+  return radio;
+});
+
+function renderTheme() {
+  el.themeName.textContent = theme.name;
+  for (const radio of themeRadios) radio.checked = radio.value === theme.id;
+}
+
+// Show a theme here. Only repaints colours: the lists aren't rebuilt, so a
+// name being edited stays as it is, and nothing is saved.
+function showTheme(id) {
+  if (Themes.resolveTheme(id) === theme) return false;
+  theme = Themes.applyTheme(id);
+  renderTheme();
+  drawWheel();
+  return true;
+}
+
+// The user's choice: kept on this computer only (not in the workspace, sync
+// or backups), and picked up by this browser's other windows.
+function chooseTheme(id) {
+  if (!showTheme(id)) return;
+  const saved = Themes.saveTheme(storage, theme.id);
+  el.announce.textContent = saved
+    ? `Theme: ${theme.name}.`
+    : `Theme: ${theme.name}. This browser blocks saving, so it lasts until you close the tab.`;
+}
+
+function openThemeMenu(open, refocus = false) {
+  el.themeMenu.hidden = !open;
+  el.themeButton.setAttribute('aria-expanded', String(open));
+  if (open) themeRadios.find((r) => r.checked)?.focus();
+  else if (refocus) el.themeButton.focus();
+}
+
+el.themeButton.addEventListener('click', () => openThemeMenu(el.themeMenu.hidden));
+el.themeMenu.addEventListener('change', (e) => chooseTheme(e.target.value));
+el.theme.addEventListener('keydown', (e) => {
+  if (el.themeMenu.hidden) return;
+  if (e.key === 'Escape' || (e.key === 'Enter' && e.target.name === 'theme')) {
+    e.preventDefault();
+    openThemeMenu(false, true);
+  }
+});
+// Tabbing or clicking away closes the list.
+el.theme.addEventListener('focusout', (e) => {
+  // No relatedTarget: a press on a row, which blurs before it focuses the radio.
+  if (e.relatedTarget && !el.theme.contains(e.relatedTarget)) openThemeMenu(false);
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!el.theme.contains(e.target)) openThemeMenu(false);
+});
+
+// Another window of this browser changed the theme (key null: storage cleared).
+window.addEventListener('storage', (e) => {
+  if (e.key === Themes.THEME_KEY || e.key === null) showTheme(Themes.loadTheme(storage).id);
+});
+
+renderTheme();
 
 // In the Chrome extension the page runs in the side panel; offer the big
 // wheel in a tab. Tabs opened from here carry ?view=tab and skip the link.
