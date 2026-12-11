@@ -7,6 +7,9 @@
   <meta name="description" content="Spin a wheel of your projects to pick what to work on next.">
   <meta name="theme-color" content="#1F1A3D">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <!-- Sets the saved colour theme before anything is painted. Not inline:
+       extension pages don't allow inline scripts. -->
+  <script src="themes.js"></script>
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
 </head>
@@ -14,6 +17,17 @@
   <header class="masthead">
     <h1>Project spinwheel</h1>
     <p class="tagline">Can’t choose what to work on next? Let the wheel decide.</p>
+    <div class="theme" id="theme">
+      <button type="button" class="theme-button" id="theme-button" aria-expanded="false" aria-controls="theme-menu">
+        <span class="theme-label">Theme</span>
+        <span class="theme-chips" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="theme-name" id="theme-name"></span>
+        <span class="theme-caret" aria-hidden="true">▾</span>
+      </button>
+      <fieldset class="theme-menu" id="theme-menu" hidden>
+        <legend class="visually-hidden">Colour theme</legend>
+      </fieldset>
+    </div>
     <a class="open-tab" id="open-tab" href="index.html?view=tab" target="_blank" hidden>Open in full tab ↗</a>
     <p class="sync-warn" id="sync-warn" role="alert" hidden></p>
   </header>

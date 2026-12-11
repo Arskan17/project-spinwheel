@@ -2,6 +2,9 @@
 // with macOS JavaScriptCore:
 //   /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests.js
 import * as L from './logic.js';
+import './themes.js'; // a plain script: puts the registry on globalThis.SpinwheelThemes
+
+const Themes = globalThis.SpinwheelThemes;
 
 const results = [];
 function test(name, fn) {
@@ -1101,6 +1104,185 @@ test('undo writes the same sync entries back', () => {
   const cleared = L.toSyncItems(L.updateSection(ws, 'a', r.state), before);
   const undone = L.toSyncItems(L.updateSection(ws, 'a', L.restoreTickets(r.state, r.batch).state), cleared);
   assert(L.sameSyncItems(undone, before));
+});
+
+// ---- Colour themes (themes.js) ----
+
+const themeRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const luminance = (hex) => {
+  const [r, g, b] = themeRgb(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+// WCAG contrast ratio of two opaque colours.
+const contrast = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+test('themes: seven themes, Ticket Booth first and the default', () => {
+  assertEqual(Themes.themes.map((t) => t.name), [
+    'Ticket Booth', 'Catppuccin Mocha', 'Tokyo Night', 'Dracula', 'Nord', 'Gruvbox Dark', 'Rosé Pine',
+  ]);
+  assertEqual(Themes.DEFAULT_THEME, 'ticket-booth');
+  assertEqual(Themes.themes[0].id, Themes.DEFAULT_THEME);
+});
+
+test('themes: ids and names are unique, ids are plain slugs', () => {
+  const ids = Themes.themes.map((t) => t.id);
+  assertEqual(new Set(ids).size, ids.length, 'ids');
+  assertEqual(new Set(Themes.themes.map((t) => t.name)).size, ids.length, 'names');
+  for (const id of ids) assert(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id), `id ${id}`);
+});
+
+test('themes: every theme has every token as #rrggbb, six paints and nothing else', () => {
+  const keys = ['id', 'name', ...Themes.TOKENS, 'paints'].sort();
+  for (const t of Themes.themes) {
+    assertEqual(Object.keys(t).sort(), keys, t.id);
+    for (const token of Themes.TOKENS) assert(Themes.HEX.test(t[token]), `${t.id}.${token} = ${t[token]}`);
+    assertEqual(t.paints.length, Themes.PAINT_COUNT, `${t.id} paints`);
+    for (const p of t.paints) assert(Themes.HEX.test(p), `${t.id} paint ${p}`);
+    assertEqual(new Set(t.paints.map((p) => p.toLowerCase())).size, Themes.PAINT_COUNT, `${t.id} paints differ`);
+  }
+});
+
+test('themes: the registry cannot be changed by accident', () => {
+  assert(Object.isFrozen(Themes.themes) && Themes.themes.every((t) => Object.isFrozen(t) && Object.isFrozen(t.paints)));
+});
+
+test('themes: Ticket Booth keeps the original colours', () => {
+  const t = Themes.resolveTheme('ticket-booth');
+  assertEqual(
+    [t.page, t.glow, t.panel, t.panelRaised, t.text, t.muted, t.accent, t.card, t.ink],
+    ['#1F1A3D', '#2A2352', '#2C2557', '#362E68', '#F3E9D2', '#C9C3EE', '#FFD166', '#F3E9D2', '#231C48'],
+  );
+  assertEqual(
+    [t.field, t.ticketField, t.error, t.cardError, t.stampYes, t.stampNo, t.shadow, t.backdrop, t.bulbOff],
+    ['#FFFAF0', '#FFFFFF', '#EF5B3E', '#B3321C', '#1F8A7F', '#D9432A', '#0A061E', '#120E28', '#5C4C3A'],
+  );
+  // The blue was #4E86E4 (4.40:1 under ink); nudged to reach AA.
+  assertEqual(t.paints, ['#EF5B3E', '#F2A541', '#2FA59A', '#5189E5', '#B76AD4', '#7FBF5A']);
+});
+
+test('resolveTheme: a known id gives that theme', () => {
+  for (const t of Themes.themes) assert(Themes.resolveTheme(t.id) === t, t.id);
+});
+
+test('resolveTheme: unknown, missing or malformed values fall back to Ticket Booth', () => {
+  const bad = [undefined, null, '', ' ', 'nope', 'Nord', 'NORD', 'nord ', 42, 0, true, {}, [], ['nord'],
+    '__proto__', 'constructor', 'toString', '{"id":"nord"}'];
+  for (const value of bad) assertEqual(Themes.resolveTheme(value).id, 'ticket-booth', show(value));
+});
+
+test('loadTheme: reads its own key, and survives missing, bad and blocked storage', () => {
+  assertEqual(Themes.THEME_KEY, 'spinwheel:theme');
+  assertEqual(Themes.loadTheme(fakeStorage({ 'spinwheel:theme': 'dracula' })).id, 'dracula');
+  assertEqual(Themes.loadTheme(fakeStorage()).id, 'ticket-booth', 'missing');
+  assertEqual(Themes.loadTheme(fakeStorage({ 'spinwheel:theme': 'solarized' })).id, 'ticket-booth', 'unknown');
+  assertEqual(Themes.loadTheme(null).id, 'ticket-booth', 'no storage');
+  assertEqual(Themes.loadTheme({ getItem() { throw new Error('blocked'); } }).id, 'ticket-booth', 'blocked');
+});
+
+test('saveTheme: writes only the theme key, never the workspace', () => {
+  const ws = L.emptyWorkspace();
+  const storage = fakeStorage();
+  L.saveWorkspace(storage, ws);
+  const before = storage.data[L.WORKSPACE_KEY];
+  assert(Themes.saveTheme(storage, 'nord'));
+  assertEqual(Object.keys(storage.data).sort(), [L.WORKSPACE_KEY, Themes.THEME_KEY].sort());
+  assertEqual(storage.data[Themes.THEME_KEY], 'nord');
+  assertEqual(storage.data[L.WORKSPACE_KEY], before, 'workspace untouched');
+  assertEqual(L.loadWorkspace(storage), ws);
+});
+
+test('saveTheme: an unknown id is saved as the default; blocked storage reports false', () => {
+  const storage = fakeStorage();
+  Themes.saveTheme(storage, 'nope');
+  assertEqual(storage.data[Themes.THEME_KEY], 'ticket-booth');
+  assertEqual(Themes.saveTheme({ setItem() { throw new Error('quota'); } }, 'nord'), false);
+  assertEqual(Themes.saveTheme(null, 'nord'), false);
+});
+
+test('theme is not part of a backup or of browser sync', () => {
+  const storage = fakeStorage();
+  Themes.saveTheme(storage, 'dracula');
+  const ws = L.loadWorkspace(storage);
+  assert(!/theme|dracula/i.test(L.exportWorkspace(ws, 0)), 'export');
+  assert(!/theme|dracula/i.test(JSON.stringify(L.toSyncItems(ws))), 'sync');
+});
+
+test('cssVars: one variable per token and per paint, plus the name', () => {
+  const t = Themes.resolveTheme('nord');
+  const vars = Themes.cssVars(t);
+  assertEqual(Object.keys(vars).length, Themes.TOKENS.length + Themes.PAINT_COUNT + 1);
+  assertEqual(vars['--page'], t.page);
+  assertEqual(vars['--panel-raised'], t.panelRaised);
+  assertEqual(vars['--ticket-field'], t.ticketField);
+  assertEqual(vars['--stamp-yes'], t.stampYes);
+  assertEqual(vars['--paint-1'], t.paints[0]);
+  assertEqual(vars['--paint-6'], t.paints[5]);
+  assertEqual(vars['--theme-name'], '"Nord"');
+  for (const name of Object.keys(vars)) assert(/^--[a-z]+(-[a-z0-9]+)*$/.test(name), name);
+});
+
+test('applyTheme: sets the variables, data-theme and the toolbar colour; bad ids give the default', () => {
+  const props = {};
+  const meta = { content: '' };
+  const doc = {
+    documentElement: { style: { setProperty: (k, v) => { props[k] = v; } }, dataset: {} },
+    querySelector: (sel) => (sel === 'meta[name="theme-color"]' ? { setAttribute: (k, v) => { meta[k] = v; } } : null),
+  };
+  const t = Themes.applyTheme('gruvbox-dark', doc);
+  assertEqual(t.id, 'gruvbox-dark');
+  assertEqual(Themes.current.id, 'gruvbox-dark');
+  assertEqual(props, Themes.cssVars(t));
+  assertEqual(doc.documentElement.dataset.theme, 'gruvbox-dark');
+  assertEqual(meta.content, t.page);
+  assertEqual(Themes.applyTheme('nope', doc).id, 'ticket-booth');
+  assertEqual(doc.documentElement.dataset.theme, 'ticket-booth');
+  assertEqual(meta.content, '#1F1A3D');
+});
+
+test('mix and alpha', () => {
+  assertEqual(Themes.mix('#ffffff', '#000000', 0.5), '#808080');
+  assertEqual(Themes.mix('#ff0000', '#0000ff', 1), '#ff0000');
+  assertEqual(Themes.mix('#ff0000', '#0000ff', 0), '#0000ff');
+  assertEqual(Themes.alpha('#FFD166', 0.8), 'rgb(255 209 102 / 0.8)');
+});
+
+test('contrast helper matches known WCAG values', () => {
+  assertEqual(contrast('#000000', '#ffffff'), 21);
+  assertEqual(Math.round(contrast('#777777', '#ffffff') * 100) / 100, 4.48);
+});
+
+// AA: 4.5:1 for text, 3:1 for large bold text and for borders and focus rings.
+test('themes: every theme meets WCAG AA on its own colour pairs', () => {
+  const bad = [];
+  for (const t of Themes.themes) {
+    const need = (label, a, b, min) => {
+      const ratio = contrast(a, b);
+      if (ratio < min) bad.push(`${t.id} ${label} ${ratio.toFixed(2)} < ${min}`);
+    };
+    for (const bg of ['page', 'glow', 'panel', 'panelRaised']) need(`text on ${bg}`, t.text, t[bg], 4.5);
+    for (const bg of ['page', 'glow', 'panel']) {
+      need(`muted on ${bg}`, t.muted, t[bg], 4.5);
+      need(`faint on ${bg}`, t.faint, t[bg], 4.5);
+      need(`accent on ${bg}`, t.accent, t[bg], 4.5);
+    }
+    need('accent border on panelRaised', t.accent, t.panelRaised, 3);
+    need('ink on accent', t.ink, t.accent, 4.5);
+    for (const bg of ['card', 'field', 'ticketField']) need(`ink on ${bg}`, t.ink, t[bg], 4.5);
+    // Secondary text on a card is ink at 70% (--ink-soft in style.css).
+    need('soft ink on card', Themes.mix(t.ink, t.card, 0.7), t.card, 4.5);
+    t.paints.forEach((p, i) => need(`ink on paint ${i + 1}`, t.ink, p, 4.5));
+    for (const bg of ['card', 'field', 'ticketField']) need(`cardError on ${bg}`, t.cardError, t[bg], 4.5);
+    need('stampYes on card', t.stampYes, t.card, 3);
+    need('stampNo on card', t.stampNo, t.card, 3);
+    need('error border on panel', t.error, t.panel, 3);
+  }
+  assertEqual(bad, []);
 });
 
 // ---- report ----

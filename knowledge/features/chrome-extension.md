@@ -3,7 +3,7 @@ type: Feature
 title: Chrome extension
 description: The same files load as a Manifest V3 Chrome extension that opens the spinwheel in the side panel.
 tags: [feature, chrome, extension]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-04T15:00:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-10T21:30:00Z }
 sources:
   - { id: manifest, resource: ../../manifest.json, title: manifest.json }
   - { id: readme, resource: ../../README.md, title: README }
@@ -11,8 +11,9 @@ sources:
 
 # How it works
 
-- `manifest.json`: MV3, Chrome 116+, `side_panel.default_path: index.html`,
-  permissions `sidePanel` and `storage` (for sync), version 1.1.0, and a
+- `manifest.json`: MV3, Chrome 122+ (116 until 2026-12-10; themed dialog
+  backdrops need 122), `side_panel.default_path: index.html`,
+  permissions `sidePanel` and `storage` (for sync), version 1.2.0, and a
   `key` that pins the ID to `eenecdadhengejemgbbkajeogdehcfbo` (since
   2026-12-04, see [extension sync](/features/chrome-sync.md)).[^manifest]
 - `background.js`: clicking the toolbar icon opens the side panel

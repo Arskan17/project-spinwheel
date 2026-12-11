@@ -81,6 +81,24 @@ The switch above the wheel picks how you choose:
 
 The app remembers which mode you used last.
 
+## Themes
+
+The **Theme** button at the top changes the colours. There are seven
+palettes, all dark:
+
+- **Ticket Booth**, the original look and the default
+- **Catppuccin Mocha**, **Tokyo Night**, **Dracula**, **Nord**,
+  **Gruvbox Dark** and **Rosé Pine**, in each project's published colours
+
+Each row in the list shows a few of the theme's colours. A click (or the
+arrow keys, once the list is open) changes the whole page at once,
+including the wheel; Escape closes the list. Tickets stay light "paper" in
+every theme, and every theme is checked for readable contrast (WCAG AA).
+
+The theme is remembered **per computer**, like Spin or Swipe: it is not
+part of your projects, a backup file or the extension's sync. If the side
+panel and a full tab are both open, changing it in one changes the other.
+
 ## Clear done tickets
 
 In **Working on & done**:
@@ -142,7 +160,7 @@ Under **Backup & import**:
 
 ## Use it as a Chrome extension
 
-The same files are also a Chrome extension (Chrome 116 or newer) that opens
+The same files are also a Chrome extension (Chrome 122 or newer) that opens
 in the side panel, so the wheel can stay next to whatever you're working on.
 
 1. Get the repo onto the computer where Chrome runs (clone it or download the
@@ -194,7 +212,8 @@ What you need:
      syncs Bookmarks by default, and the choice isn't shared between
      devices).
 
-Which section is on screen and the Spin/Swipe choice stay per computer.
+Which section is on screen, the Spin/Swipe choice and the
+[theme](#themes) stay per computer.
 
 **Brave: known risk.** Brave's sync isn't documented to carry extension
 data, and it may not work for this extension. What we found (December 2026):
@@ -307,7 +326,8 @@ python3 -m http.server 8000
 
 ## Tests
 
-The logic in `logic.js` (list changes, sections, storage, spin maths, swipe deck) has tests in
+The logic in `logic.js` (list changes, sections, storage, spin maths, swipe deck) and the
+theme list in `themes.js` (every theme complete, readable contrast) have tests in
 `tests.js`. Either:
 
 - open `http://localhost:8000/tests.html`, where the page title shows `PASS <n>`, or
@@ -328,10 +348,11 @@ The logic in `logic.js` (list changes, sections, storage, spin maths, swipe deck
 | File | What it does |
 |---|---|
 | `index.html` | Page markup |
-| `style.css` | Look and layout |
+| `style.css` | Look and layout; all colours come from the theme |
+| `themes.js` | The colour themes. Loaded first, so the saved theme is there before the page is drawn |
 | `app.js` | Sections, wheel drawing, spin animation, swipe deck, buttons, saving, browser sync (extension), export and import |
 | `logic.js` | Pure state and sections, the 32-item cap, sync entries and merging, spin maths, swipe-deck shuffling and backup/name-list parsing, no DOM |
-| `tests.js`, `tests.html` | Tests for `logic.js` |
+| `tests.js`, `tests.html` | Tests for `logic.js` and `themes.js` |
 | `manifest.json` | Extension manifest (side panel, `storage` permission, pinned ID via `key`) |
 | `background.js` | Extension service worker: the toolbar icon opens the side panel |
 | `icons/` | Wheel icon as SVG, plus the PNG sizes the extension needs |
