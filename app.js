@@ -1707,6 +1707,9 @@ document.addEventListener('pointerdown', (e) => {
 // They live in this browser only, under their own key: never in the
 // workspace, so store(), sync and the backup don't know about them.
 
+// Shown in the picker and read out. The line in the picker is plain text:
+// #announce is the one live region, so nothing is spoken twice, and it also
+// works while the picker is closed (Ctrl+Z).
 function setThemeStatus(message) {
   el.themeStatus.textContent = message;
   el.announce.textContent = message;
