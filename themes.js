@@ -1,11 +1,14 @@
-// Colour themes. Loaded as a plain script in <head>, before the stylesheet,
-// so the saved theme is on the page before anything is painted. Extension
-// pages forbid inline scripts, so this has to be its own file. app.js and
-// tests.js read the registry from globalThis.SpinwheelThemes.
+// Colour themes: the built-in registry, theme files (import and export),
+// the themes a user imported, and the contrast maths. No DOM code except
+// applyTheme. Loaded as a plain script in <head>, before the stylesheet, so
+// the saved theme (an imported one too) is on the page before anything is
+// painted. Extension pages forbid inline scripts, so this has to be its own
+// file. app.js and tests.js read everything from globalThis.SpinwheelThemes.
 (() => {
   'use strict';
 
-  // Per computer, like spinwheel:mode: never synced, never in a backup.
+  // The id of the chosen theme, built-in or imported. Per computer, like
+  // spinwheel:mode: never synced, never in a backup.
   const THEME_KEY = 'spinwheel:theme';
   const DEFAULT_THEME = 'ticket-booth';
 
@@ -138,9 +141,373 @@
   themes.forEach((t) => { Object.freeze(t.paints); Object.freeze(t); });
   Object.freeze(themes);
 
+  // ---------- Contrast (WCAG 2) ----------
+
+  const luminance = (hex) => {
+    const [r, g, b] = rgb(hex).map((v) => {
+      const c = v / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+
+  // Contrast ratio of two opaque colours, 1 to 21.
+  const contrast = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  // The colour pairs a theme has to keep readable. AA: 4.5:1 for text, 3:1
+  // for large bold text (the stamps) and for borders and focus rings. The
+  // built-in themes must pass all of them (tests.js); an imported theme is
+  // checked against the same list and the user is told what falls short.
+  const contrastPairs = (t) => {
+    const pairs = [];
+    const need = (label, fg, bg, min) => pairs.push({ label, fg, bg, min, ratio: contrast(fg, bg) });
+    for (const bg of ['page', 'glow', 'panel', 'panelRaised']) need(`text on ${bg}`, t.text, t[bg], 4.5);
+    for (const bg of ['page', 'glow', 'panel']) {
+      need(`muted on ${bg}`, t.muted, t[bg], 4.5);
+      need(`faint on ${bg}`, t.faint, t[bg], 4.5);
+      need(`accent on ${bg}`, t.accent, t[bg], 4.5);
+    }
+    need('accent on panelRaised (border)', t.accent, t.panelRaised, 3);
+    need('ink on accent', t.ink, t.accent, 4.5);
+    for (const bg of ['card', 'field', 'ticketField']) need(`ink on ${bg}`, t.ink, t[bg], 4.5);
+    // Secondary text on a card is ink at 70% (--ink-soft in style.css).
+    need('ink at 70% on card', mix(t.ink, t.card, 0.7), t.card, 4.5);
+    t.paints.forEach((p, i) => need(`ink on paint ${i + 1}`, t.ink, p, 4.5));
+    for (const bg of ['card', 'field', 'ticketField']) need(`cardError on ${bg}`, t.cardError, t[bg], 4.5);
+    need('stampYes on card (large text)', t.stampYes, t.card, 3);
+    need('stampNo on card (large text)', t.stampNo, t.card, 3);
+    need('error on panel (border)', t.error, t.panel, 3);
+    return pairs;
+  };
+
+  // The pairs below AA, worst first.
+  const contrastProblems = (t) => contrastPairs(t)
+    .filter((p) => p.ratio < p.min)
+    .sort((a, b) => a.ratio / a.min - b.ratio / b.min);
+
+  // "muted on panel: 3.2:1, needs 4.5:1". Rounded down, so a near miss never reads as a pass.
+  const contrastText = (p) => `${p.label}: ${(Math.floor(p.ratio * 100) / 100).toFixed(2)}:1, needs ${p.min}:1`;
+
+  // ---------- Theme files ----------
+  // One versioned JSON object, written by Export and read by Import:
+  //   { "format": "spinwheel-theme", "version": 1, "name": "…",
+  //     "colors": { <every token in TOKENS> }, "paints": [ 6 colours ] }
+  // Spec: knowledge/architecture/theme-file-format.md. Schema and example:
+  // themes/spinwheel-theme.schema.json, themes/example.json. tests.js fails
+  // when those, TOKENS / PAINT_COUNT and this validator drift apart.
+  //
+  // Versioning: when a token is added, bump FILE_VERSION and derive the new
+  // token from existing ones for older files (in readTheme), so a version-1
+  // file always imports. Spec, schema, example and validator change together.
+
+  const FILE_FORMAT = 'spinwheel-theme';
+  const FILE_VERSION = 1;
+  const MAX_FILE_BYTES = 16 * 1024;
+  const MAX_THEME_NAME = 40;
+  const FILE_KEYS = ['$schema', 'format', 'version', 'name', 'colors', 'paints'];
+
+  const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+  const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+  // Control characters, line and paragraph separators, and halves of a surrogate pair.
+  const UNSHOWABLE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
+  // A value as it is shown in a message: short, and never trusted as markup
+  // (messages reach the page through textContent only).
+  const shown = (v) => {
+    if (typeof v === 'string') return `“${v.length > 30 ? v.slice(0, 30) + '…' : v}”`;
+    if (Array.isArray(v)) return 'a list';
+    if (isObject(v)) return 'an object';
+    return String(v);
+  };
+
+  const byteLength = (text) => {
+    let n = 0;
+    for (const ch of text) {
+      const c = ch.codePointAt(0);
+      n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    }
+    return n;
+  };
+
+  // The closest known key to a mistyped one (at most two edits away), or null.
+  const closest = (word, known) => {
+    const distance = (a, b) => {
+      let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+      for (let i = 1; i <= a.length; i++) {
+        const next = [i];
+        for (let j = 1; j <= b.length; j++) {
+          next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        }
+        row = next;
+      }
+      return row[b.length];
+    };
+    const w = String(word).slice(0, 40).toLowerCase();
+    let best = null;
+    for (const k of known) {
+      const d = distance(w, k.toLowerCase());
+      if (d <= 2 && (!best || d < best.d)) best = { k, d };
+    }
+    return best ? best.k : null;
+  };
+
+  const unknownKeys = (obj, known, where, notes) => {
+    for (const key of Object.keys(obj)) {
+      if (known.includes(key)) continue;
+      const guess = closest(key, known.filter((k) => !own(obj, k) && k !== '$schema'));
+      notes.push(`${shown(key)}${where} is not part of the format and was ignored.${guess ? ` Did you mean “${guess}”?` : ''}`);
+    }
+  };
+
+  const NOT_HEX = 'is not a 6-digit hex colour like #FFD166';
+
+  // Check name, colors and paints of a parsed object: the part a theme file
+  // and a stored theme share. Every problem is collected, in plain words.
+  // Only own properties named in TOKENS are read, so keys such as __proto__
+  // or constructor are never followed, and only strings that match HEX get
+  // into the returned theme. Returns { theme, problems, notes }; theme is
+  // null when there are problems.
+  const readTheme = (data) => {
+    const problems = [];
+    const notes = [];
+    const theme = {};
+
+    if (!own(data, 'name')) problems.push('name is missing.');
+    else if (typeof data.name !== 'string') problems.push(`name must be text in quotes, found ${shown(data.name)}.`);
+    else {
+      const name = data.name.trim();
+      const length = [...name].length;
+      if (UNSHOWABLE.test(name)) problems.push('name contains a character that can’t be shown, such as a line break or a tab.');
+      else if (!length) problems.push(`name is empty. Give the theme a name of 1 to ${MAX_THEME_NAME} characters.`);
+      else if (length > MAX_THEME_NAME) problems.push(`name is ${length} characters long. The most is ${MAX_THEME_NAME}.`);
+      else theme.name = name;
+    }
+
+    if (!own(data, 'colors')) problems.push(`colors is missing. It must hold the ${TOKENS.length} colours.`);
+    else if (!isObject(data.colors)) problems.push('colors must be an object in curly brackets: { "page": "#1F1A3D", … }.');
+    else {
+      for (const token of TOKENS) {
+        if (!own(data.colors, token)) problems.push(`colors.${token} is missing.`);
+        else if (typeof data.colors[token] !== 'string' || !HEX.test(data.colors[token])) {
+          problems.push(`colors.${token}: ${shown(data.colors[token])} ${NOT_HEX}.`);
+        } else theme[token] = data.colors[token];
+      }
+      unknownKeys(data.colors, TOKENS, ' in colors', notes);
+    }
+
+    if (!own(data, 'paints')) problems.push(`paints is missing. It must be a list of ${PAINT_COUNT} colours.`);
+    else if (!Array.isArray(data.paints)) problems.push('paints must be a list in square brackets: [ "#EF5B3E", … ].');
+    else {
+      if (data.paints.length !== PAINT_COUNT) problems.push(`paints needs ${PAINT_COUNT} colours, found ${data.paints.length}.`);
+      const paints = [];
+      data.paints.slice(0, PAINT_COUNT).forEach((p, i) => {
+        if (typeof p !== 'string' || !HEX.test(p)) problems.push(`paints, colour ${i + 1}: ${shown(p)} ${NOT_HEX}.`);
+        else paints.push(p);
+      });
+      theme.paints = paints;
+    }
+
+    return { theme: problems.length ? null : theme, problems, notes };
+  };
+
+  // Read the text of a theme file. Never throws. Returns
+  //   { ok, theme, problems, notes }
+  // `problems` lists everything wrong with the file (empty when ok); `notes`
+  // lists keys that were ignored, so a typo gets noticed. `theme` is
+  // { name, <tokens>, paints } without an id: the app gives it one.
+  const parseThemeFile = (text) => {
+    const fail = (...problems) => ({ ok: false, theme: null, problems, notes: [] });
+    if (typeof text !== 'string') return fail('The file could not be read as text.');
+    // Before parsing: a file over the cap is refused unread. (A string is
+    // never longer than its bytes, so a long one needs no counting.)
+    const bytes = text.length > MAX_FILE_BYTES ? text.length : byteLength(text);
+    if (bytes > MAX_FILE_BYTES) {
+      return fail(`The file is ${Math.ceil(bytes / 1024)} KB. A theme file can be at most ${MAX_FILE_BYTES / 1024} KB.`);
+    }
+    const body = text.replace(/^\ufeff/, '');
+    if (!body.trim()) return fail('The file is empty.');
+    let data;
+    try {
+      data = JSON.parse(body);
+    } catch (e) {
+      const at = /line (\d+) column (\d+)/.exec(String(e && e.message));
+      return fail(`The file is not valid JSON${at ? ` (near line ${at[1]}, column ${at[2]})` : ''}. Look for a missing or extra comma, quote or bracket.`);
+    }
+    if (!isObject(data)) return fail('A theme file must be one JSON object in curly brackets: { … }.');
+    if (!own(data, 'format') && (data.app === 'project-spinwheel' || own(data, 'sections') || own(data, 'wheel'))) {
+      return fail('This is a spinwheel backup, not a theme file. Import it with “Import…” under Backup & import.');
+    }
+
+    const problems = [];
+    if (!own(data, 'format')) problems.push(`format is missing. It must be "${FILE_FORMAT}".`);
+    else if (data.format !== FILE_FORMAT) problems.push(`format: ${shown(data.format)} must be "${FILE_FORMAT}".`);
+
+    if (!own(data, 'version')) problems.push(`version is missing. It must be ${FILE_VERSION}.`);
+    else if (!Number.isInteger(data.version) || data.version < 1) {
+      problems.push(`version: ${shown(data.version)} must be the number ${FILE_VERSION}.`);
+    } else if (data.version > FILE_VERSION) {
+      // A newer format may differ in ways this app can't judge: say only this.
+      return fail(`version: this file is version ${data.version}, but this app reads version ${FILE_VERSION} only. Update the app, or export a theme here to get a file it can read.`);
+    }
+
+    const result = readTheme(data);
+    problems.push(...result.problems);
+    unknownKeys(data, FILE_KEYS, '', result.notes);
+    const ok = problems.length === 0;
+    return { ok, theme: ok ? result.theme : null, problems, notes: result.notes };
+  };
+
+  // The file object for a theme, built-in or imported: keys in a fixed order,
+  // colours as plain hex (the mixed ones too), no id.
+  const themeFileObject = (theme) => ({
+    format: FILE_FORMAT,
+    version: FILE_VERSION,
+    name: theme.name,
+    colors: Object.fromEntries(TOKENS.map((token) => [token, theme[token]])),
+    paints: [...theme.paints],
+  });
+
+  const exportThemeFile = (theme) => JSON.stringify(themeFileObject(theme), null, 2) + '\n';
+
+  // spinwheel-theme-rose-pine.json
+  const themeFileName = (theme) => {
+    const slug = theme.name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+    return `spinwheel-theme-${slug || 'theme'}.json`;
+  };
+
+  // ---------- Imported themes ----------
+  // Kept per computer under their own key: not in the workspace, not in
+  // browser sync, not in a backup. Stored as
+  //   { "version": 1, "themes": [ { "id": "custom-…", "name", "colors", "paints" } ] }
+  // and checked again with readTheme on every load.
+
+  const CUSTOM_KEY = 'spinwheel:custom-themes';
+  const MAX_CUSTOM = 20;
+  const CUSTOM_ID = /^custom-[a-z0-9]{4,24}$/;
+  const MAX_STORED_CHARS = MAX_CUSTOM * MAX_FILE_BYTES;
+
+  const freezeTheme = (id, fields) => {
+    const theme = { id, name: fields.name, custom: true };
+    for (const token of TOKENS) theme[token] = fields[token];
+    theme.paints = Object.freeze([...fields.paints]);
+    return Object.freeze(theme);
+  };
+
+  // Stored text to a clean list. Anything that isn't a valid theme is
+  // dropped, quietly: wrong shape, bad or repeated id, more than the cap.
+  const parseCustomThemes = (text) => {
+    if (typeof text !== 'string' || text.length > MAX_STORED_CHARS) return [];
+    let data;
+    try { data = JSON.parse(text); } catch { return []; }
+    if (!isObject(data) || !Array.isArray(data.themes)) return [];
+    const list = [];
+    for (const entry of data.themes) {
+      if (list.length >= MAX_CUSTOM) break;
+      if (!isObject(entry) || typeof entry.id !== 'string' || !CUSTOM_ID.test(entry.id)) continue;
+      if (list.some((t) => t.id === entry.id)) continue;
+      const { theme } = readTheme(entry);
+      if (theme) list.push(freezeTheme(entry.id, theme));
+    }
+    return list;
+  };
+
+  const loadCustomThemes = (storage) => {
+    try { return parseCustomThemes(storage?.getItem(CUSTOM_KEY)); } catch { return []; }
+  };
+
+  const customThemesText = (list) => JSON.stringify({
+    version: 1,
+    themes: list.map((t) => ({ id: t.id, name: t.name, colors: themeFileObject(t).colors, paints: [...t.paints] })),
+  });
+
+  // False when the browser blocks saving; the themes still work until the tab closes.
+  const saveCustomThemes = (storage, list) => {
+    try {
+      storage.setItem(CUSTOM_KEY, customThemesText(list));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const isBuiltInName = (name) => themes.some((t) => sameName(t.name, name));
+  const findCustomByName = (list, name) => list.find((t) => sameName(t.name, name)) ?? null;
+
+  // `name` with `suffix` added, cut so the whole stays within the limit.
+  const withSuffix = (name, suffix) => {
+    const chars = [...name];
+    return chars.slice(0, MAX_THEME_NAME - [...suffix].length).join('').trimEnd() + suffix;
+  };
+
+  // The name an imported theme goes by. A built-in's name can't be taken
+  // over: "Nord" comes in as "Nord copy".
+  const importName = (name) => (isBuiltInName(name) ? withSuffix(name, ' copy') : name);
+
+  // A name no theme has yet: "Dusk", then "Dusk 2", "Dusk 3", …
+  const freeThemeName = (list, name) => {
+    const taken = (n) => isBuiltInName(n) || !!findCustomByName(list, n);
+    if (!taken(name)) return name;
+    for (let i = 2; ; i++) {
+      const candidate = withSuffix(name, ` ${i}`);
+      if (!taken(candidate)) return candidate;
+    }
+  };
+
+  // A fresh id. `random()` gives a number from 0 up to (not including) 1.
+  const newCustomId = (list, random = Math.random) => {
+    for (;;) {
+      let id = 'custom-';
+      for (let i = 0; i < 8; i++) id += Math.floor(random() * 36).toString(36);
+      if (!list.some((t) => t.id === id)) return id;
+    }
+  };
+
+  // The three ways the list changes. Each returns a new list and never
+  // changes the one passed in. `fields` is a theme from parseThemeFile.
+  const addCustomTheme = (list, fields, id) => {
+    if (list.length >= MAX_CUSTOM) return { list, theme: null, error: 'full' };
+    const theme = freezeTheme(id, fields);
+    return { list: [...list, theme], theme, error: null };
+  };
+
+  // Same id and place in the list, new name and colours.
+  const replaceCustomTheme = (list, id, fields) => {
+    const index = list.findIndex((t) => t.id === id);
+    if (index < 0) return { list, theme: null, error: 'missing' };
+    const theme = freezeTheme(id, fields);
+    return { list: list.map((t, i) => (i === index ? theme : t)), theme, error: null };
+  };
+
+  const removeCustomTheme = (list, id) => {
+    const index = list.findIndex((t) => t.id === id);
+    if (index < 0) return { list, removed: null, index: -1 };
+    return { list: list.filter((t) => t.id !== id), removed: list[index], index };
+  };
+
+  // Undo of a delete: back at its old place if there is room and the id is still free.
+  const restoreCustomTheme = (list, theme, index) => {
+    if (list.some((t) => t.id === theme.id)) return { list, error: 'there' };
+    if (list.length >= MAX_CUSTOM) return { list, error: 'full' };
+    const at = Math.min(Math.max(index, 0), list.length);
+    return { list: [...list.slice(0, at), theme, ...list.slice(at)], error: null };
+  };
+
+  const sameTheme = (a, b) => a === b || (a.id === b.id && a.name === b.name
+    && TOKENS.every((t) => a[t] === b[t]) && a.paints.every((p, i) => p === b.paints[i]));
+
+  // The imported themes this page knows, after the built-in ones in every lookup.
+  let custom = [];
+  const setCustomThemes = (list) => { custom = Object.freeze([...list]); return custom; };
+
   // An unknown, missing or malformed id is the default theme.
   const resolveTheme = (id) =>
-    themes.find((t) => t.id === id) ?? themes.find((t) => t.id === DEFAULT_THEME);
+    themes.find((t) => t.id === id) ?? custom.find((t) => t.id === id)
+    ?? themes.find((t) => t.id === DEFAULT_THEME);
 
   const loadTheme = (storage) => {
     try { return resolveTheme(storage?.getItem(THEME_KEY)); } catch { return resolveTheme(); }
@@ -158,12 +525,18 @@
 
   const kebab = (token) => token.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 
+  // Text as a CSS string. A theme's name can come from a file, so nothing in
+  // it may end the string: quotes and backslashes are escaped, anything
+  // unprintable is written as a code point.
+  const cssString = (text) => '"' + String(text).replace(/["\\]|[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g,
+    (c) => (c === '"' || c === '\\' ? '\\' + c : '\\' + c.codePointAt(0).toString(16) + ' ')) + '"';
+
   // The CSS custom properties a theme sets on <html>.
   const cssVars = (theme) => {
     const vars = {};
     for (const token of TOKENS) vars['--' + kebab(token)] = theme[token];
     theme.paints.forEach((paint, i) => { vars[`--paint-${i + 1}`] = paint; });
-    vars['--theme-name'] = JSON.stringify(theme.name);
+    vars['--theme-name'] = cssString(theme.name);
     return vars;
   };
 
@@ -183,13 +556,21 @@
 
   globalThis.SpinwheelThemes = Object.freeze({
     THEME_KEY, DEFAULT_THEME, TOKENS, PAINT_COUNT, HEX, themes,
-    resolveTheme, loadTheme, saveTheme, cssVars, applyTheme, mix, alpha,
+    resolveTheme, loadTheme, saveTheme, cssVars, cssString, applyTheme, mix, alpha,
+    contrast, contrastPairs, contrastProblems, contrastText,
+    FILE_FORMAT, FILE_VERSION, MAX_FILE_BYTES, MAX_THEME_NAME,
+    parseThemeFile, exportThemeFile, themeFileName,
+    CUSTOM_KEY, MAX_CUSTOM, parseCustomThemes, loadCustomThemes, saveCustomThemes, setCustomThemes,
+    isBuiltInName, findCustomByName, importName, freeThemeName, newCustomId,
+    addCustomTheme, replaceCustomTheme, removeCustomTheme, restoreCustomTheme, sameTheme,
     get current() { return current; },
+    get customThemes() { return custom; },
   });
 
   if (typeof document !== 'undefined') {
     let storage = null;
     try { storage = window.localStorage; } catch { /* blocked: default theme */ }
+    setCustomThemes(loadCustomThemes(storage));
     applyTheme(loadTheme(storage).id);
   }
 })();

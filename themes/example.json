@@ -1,0 +1,28 @@
+{
+  "$schema": "./spinwheel-theme.schema.json",
+  "format": "spinwheel-theme",
+  "version": 1,
+  "name": "Night Garden",
+  "colors": {
+    "page": "#14201B",
+    "glow": "#1B2B24",
+    "panel": "#22352C",
+    "panelRaised": "#2D4439",
+    "text": "#EAF2E3",
+    "muted": "#B5C9B8",
+    "faint": "#93AB98",
+    "accent": "#F2B84B",
+    "card": "#F1EBD8",
+    "ink": "#15241D",
+    "field": "#FBF7EA",
+    "ticketField": "#FFFFFF",
+    "error": "#F0714F",
+    "cardError": "#A8321A",
+    "stampYes": "#1E7D5A",
+    "stampNo": "#C7402A",
+    "shadow": "#08100C",
+    "backdrop": "#0C1611",
+    "bulbOff": "#4F5A45"
+  },
+  "paints": ["#E8674A", "#F2B84B", "#4DB6A0", "#6FA3E0", "#C58BD6", "#9BC75B"]
+}
