@@ -252,6 +252,94 @@ button { cursor: pointer; }
   pointer-events: none;
 }
 
+/* The rows scroll once there are many imported themes; the tools stay put.
+   The padding keeps a row's focus ring inside the scrolling box. */
+.theme-list {
+  display: grid;
+  gap: 0.15rem;
+  max-height: min(32rem, 60vh);
+  margin: -0.2rem;
+  padding: 0.3rem;
+  overflow-y: auto;
+}
+
+.theme-list > div { display: grid; gap: 0.15rem; }
+.theme-list > div[hidden] { display: none; }
+
+.theme-group {
+  margin-top: 0.3rem;
+  padding: 0.55rem 0.6rem 0.15rem;
+  border-top: 1px solid var(--rule);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+/* An imported theme: its row, and a button to delete it. */
+.theme-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.15rem;
+}
+
+.theme-row .theme-option {
+  flex: 1;
+  min-width: 0;
+}
+
+.theme-option-name { overflow-wrap: anywhere; }
+
+.theme-delete {
+  flex: none;
+  min-width: 2.2rem;
+  padding: 0 0.5rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--muted);
+}
+.theme-delete:hover { background: var(--panel-raised); color: var(--text); }
+.theme-delete:focus-visible { outline-offset: -3px; }
+
+.theme-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.3rem;
+  padding: 0.5rem 0.25rem 0.2rem;
+  border-top: 1px solid var(--rule);
+}
+
+.theme-tools button {
+  padding: 0.3rem 0.7rem;
+  border: 2px solid var(--edge);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.theme-tools button:hover { border-color: var(--muted); background: var(--panel-raised); }
+
+/* Neither may widen the list: they wrap to the width the rows set. */
+.theme-status, .theme-undo {
+  width: 0;
+  min-width: 100%;
+}
+
+.theme-status {
+  padding: 0.3rem 0.4rem 0.15rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.theme-status:empty { display: none; }
+
+.theme-undo { margin: 0.4rem 0 0; }
+
 .open-tab {
   display: inline-block;
   margin-top: 0.75rem;
@@ -1263,6 +1351,38 @@ button { cursor: pointer; }
   font: inherit;
   font-size: 0.9rem;
   resize: vertical;
+}
+
+/* What is wrong with a theme file, or which colour pairs are hard to read.
+   Scrolls on its own, so the buttons below stay in view. */
+.theme-problems {
+  max-height: 38vh;
+  margin: 0 0 1rem;
+  padding: 0.6rem 0.75rem 0.6rem 1.9rem;
+  overflow-y: auto;
+  border: 2px solid var(--ink-dash);
+  border-radius: 0.5rem;
+  background: var(--field);
+  color: var(--ink);
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+.theme-problems[hidden] { display: none; }
+.theme-problems li + li { margin-top: 0.3rem; }
+.theme-problems:focus-visible { outline-offset: 1px; }
+
+#theme-dialog .import-text { margin-bottom: 1rem; overflow-wrap: anywhere; }
+#theme-dialog .import-title { overflow-wrap: anywhere; }
+
+.theme-help {
+  margin: 0 0 1.25rem;
+  color: var(--ink-body);
+  font-size: 0.9rem;
+}
+.theme-help a {
+  color: var(--ink);
+  font-weight: 700;
+  text-underline-offset: 0.2em;
 }
 
 .copy-status {

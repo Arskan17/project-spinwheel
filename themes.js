@@ -313,6 +313,12 @@
     return { theme: problems.length ? null : theme, problems, notes };
   };
 
+  // The message for a file over the size cap, or null. The app asks with the
+  // file's size before it reads the file at all.
+  const fileTooBig = (bytes) => (bytes > MAX_FILE_BYTES
+    ? `The file is ${Math.ceil(bytes / 1024)} KB. A theme file can be at most ${MAX_FILE_BYTES / 1024} KB.`
+    : null);
+
   // Read the text of a theme file. Never throws. Returns
   //   { ok, theme, problems, notes }
   // `problems` lists everything wrong with the file (empty when ok); `notes`
@@ -323,10 +329,8 @@
     if (typeof text !== 'string') return fail('The file could not be read as text.');
     // Before parsing: a file over the cap is refused unread. (A string is
     // never longer than its bytes, so a long one needs no counting.)
-    const bytes = text.length > MAX_FILE_BYTES ? text.length : byteLength(text);
-    if (bytes > MAX_FILE_BYTES) {
-      return fail(`The file is ${Math.ceil(bytes / 1024)} KB. A theme file can be at most ${MAX_FILE_BYTES / 1024} KB.`);
-    }
+    const tooBig = fileTooBig(text.length > MAX_FILE_BYTES ? text.length : byteLength(text));
+    if (tooBig) return fail(tooBig);
     const body = text.replace(/^\ufeff/, '');
     if (!body.trim()) return fail('The file is empty.');
     let data;
@@ -559,7 +563,7 @@
     resolveTheme, loadTheme, saveTheme, cssVars, cssString, applyTheme, mix, alpha,
     contrast, contrastPairs, contrastProblems, contrastText,
     FILE_FORMAT, FILE_VERSION, MAX_FILE_BYTES, MAX_THEME_NAME,
-    parseThemeFile, exportThemeFile, themeFileName,
+    parseThemeFile, fileTooBig, exportThemeFile, themeFileName,
     CUSTOM_KEY, MAX_CUSTOM, parseCustomThemes, loadCustomThemes, saveCustomThemes, setCustomThemes,
     isBuiltInName, findCustomByName, importName, freeThemeName, newCustomId,
     addCustomTheme, replaceCustomTheme, removeCustomTheme, restoreCustomTheme, sameTheme,

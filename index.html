@@ -26,6 +26,22 @@
       </button>
       <fieldset class="theme-menu" id="theme-menu" hidden>
         <legend class="visually-hidden">Colour theme</legend>
+        <div class="theme-list">
+          <div id="theme-builtin"></div>
+          <div id="theme-custom" role="group" aria-labelledby="theme-custom-heading" hidden>
+            <p class="theme-group" id="theme-custom-heading">Your themes</p>
+          </div>
+        </div>
+        <div class="undo theme-undo" id="theme-undo" hidden>
+          <p class="undo-text" id="theme-undo-text"></p>
+          <button type="button" class="undo-btn" id="theme-undo-btn" aria-describedby="theme-undo-text">Undo</button>
+        </div>
+        <div class="theme-tools">
+          <button type="button" id="theme-import">Import theme…</button>
+          <button type="button" id="theme-export">Export theme</button>
+          <input type="file" id="theme-file" accept=".json,application/json" hidden>
+        </div>
+        <p class="theme-status" id="theme-status" role="status"></p>
       </fieldset>
     </div>
     <a class="open-tab" id="open-tab" href="index.html?view=tab" target="_blank" hidden>Open in full tab ↗</a>
@@ -210,6 +226,17 @@
         <button class="primary" value="delete">Delete</button>
         <button value="cancel" autofocus>Keep it</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog class="result plan" id="theme-dialog" aria-labelledby="theme-dialog-title" aria-describedby="theme-dialog-text">
+    <form method="dialog">
+      <p class="result-lead">Import theme</p>
+      <h2 class="import-title" id="theme-dialog-title"></h2>
+      <p class="import-text" id="theme-dialog-text"></p>
+      <ul class="theme-problems" id="theme-dialog-list" tabindex="0" aria-labelledby="theme-dialog-title"></ul>
+      <p class="theme-help">A theme file is a small .json file with a name, 19 colours and 6 wheel colours. Export a theme to get one you can edit. <a href="https://github.com/Arskan17/project-spinwheel#make-your-own-theme" target="_blank" rel="noopener">How to write a theme file ↗</a></p>
+      <div class="result-actions" id="theme-dialog-actions"></div>
     </form>
   </dialog>
 
