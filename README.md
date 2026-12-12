@@ -99,6 +99,133 @@ The theme is remembered **per computer**, like Spin or Swipe: it is not
 part of your projects, a backup file or the extension's sync. If the side
 panel and a full tab are both open, changing it in one changes the other.
 
+At the bottom of the list, **Export theme** saves the chosen theme as a
+small file and **Import theme…** adds a theme from such a file. Imported
+themes appear under **Your themes**; the ✕ beside one deletes it (or press
+Delete on it), with **Undo** for 10 seconds (the button, or Ctrl+Z).
+Deleting the theme in use switches back to Ticket Booth. The built-in
+seven can't be deleted. See the next section for how to make one.
+
+## Make your own theme
+
+A theme is a small text file: a name, 19 colours and 6 wheel colours. You
+don't write it from scratch.
+
+1. **Get a template.** Open the **Theme** list, pick the theme closest to
+   what you want, and press **Export theme**. You get a file such as
+   `spinwheel-theme-nord.json`.
+2. **Edit it** in any text editor (Notepad, TextEdit in plain-text mode,
+   VS Code). Change `"name"` and the colours you want. Keep every line: all
+   19 colours and all 6 wheel colours are needed.
+3. **Import it.** Open the **Theme** list, press **Import theme…** and
+   choose your file. It appears under **Your themes** and is switched on
+   at once. To change it later, edit the file and import it again; the app
+   asks whether to **Replace** the old one or **Keep both**.
+
+The file looks like this (`themes/example.json`; the `$schema` line is
+optional and an exported file doesn't have it):
+
+```json
+{
+  "$schema": "./spinwheel-theme.schema.json",
+  "format": "spinwheel-theme",
+  "version": 1,
+  "name": "Night Garden",
+  "colors": {
+    "page": "#14201B",
+    "glow": "#1B2B24",
+    "panel": "#22352C",
+    "panelRaised": "#2D4439",
+    "text": "#EAF2E3",
+    "muted": "#B5C9B8",
+    "faint": "#93AB98",
+    "accent": "#F2B84B",
+    "card": "#F1EBD8",
+    "ink": "#15241D",
+    "field": "#FBF7EA",
+    "ticketField": "#FFFFFF",
+    "error": "#F0714F",
+    "cardError": "#A8321A",
+    "stampYes": "#1E7D5A",
+    "stampNo": "#C7402A",
+    "shadow": "#08100C",
+    "backdrop": "#0C1611",
+    "bulbOff": "#4F5A45"
+  },
+  "paints": ["#E8674A", "#F2B84B", "#4DB6A0", "#6FA3E0", "#C58BD6", "#9BC75B"]
+}
+```
+
+### The rules
+
+- A colour is `#` and **six** hex digits, like `#FFD166`. No short form
+  (`#FD6`), no see-through colours (`#FFD16680`), no names (`gold`), no
+  `rgb(…)`. A colour picker in any drawing program or search engine gives
+  you this form.
+- `"format"` stays `"spinwheel-theme"` and `"version"` stays `1`.
+- `"name"` is 1 to 40 characters. The seven built-in names are taken: a
+  file called "Nord" comes in as "Nord copy".
+- All 19 colours under `"colors"`, exactly 6 under `"paints"`.
+- The file can be at most 16 KB (a real one is under 1 KB).
+- Anything else in the file is ignored, and the app tells you what it
+  ignored, so a misspelt colour name gets noticed.
+- You can keep up to 20 imported themes.
+
+If something is wrong, nothing is imported and a dialog lists **every**
+problem at once, for example "colors.accent: “#ff0” is not a 6-digit hex
+colour like #FFD166." or "paints needs 6 colours, found 5.".
+
+### What each colour does
+
+| Name | What it colours on screen |
+|---|---|
+| `page` | The page background. Also the lines between wheel slices and the hole punched in a done ticket |
+| `glow` | A soft light at the top of the page. Make it a little lighter than `page` |
+| `panel` | Text boxes, the section pills, the frame of the wheel, the theme list |
+| `panelRaised` | A pill or row under the mouse, the Undo notice, the empty wheel |
+| `text` | Normal text on the page |
+| `muted` | Quieter text on the page; thin lines and dashed borders come from it |
+| `faint` | Hint text in empty boxes and greyed-out buttons |
+| `accent` | The one bright colour: pointer, lit bulbs, the Spin hub, the focus ring, main buttons, the open section |
+| `card` | The "paper": tickets, the swipe card, dialogs. Keep it light |
+| `ink` | Text on the paper, on the accent colour and on the wheel slices. Keep it dark |
+| `field` | Text boxes inside dialogs |
+| `ticketField` | The text box when you rename a ticket |
+| `error` | The border of a text box with a mistake |
+| `cardError` | Error text on the paper. A dark red works |
+| `stampYes`, `stampNo` | The "Yes!" and "Nope" stamps on the swipe card |
+| `shadow` | Shadows. Darker than `page` |
+| `backdrop` | The dimmed page behind an open dialog |
+| `bulbOff` | A bulb on the wheel frame that isn't lit |
+| `paints` (6) | The wheel slices, in order, and the dots in the list. Project names are written on them in `ink`, so don't make them too dark |
+
+The built-in themes are dark pages with light paper tickets. A light page
+can be imported too, but parts of the app (scrollbars, some shadows) are
+tuned for dark pages.
+
+### The contrast warning
+
+Every built-in theme is checked so that text stays readable (the WCAG AA
+standard: a contrast of 4.5 to 1 for text, 3 to 1 for large text and
+borders). Your file gets the same check when you import it. If some pairs
+fall short, a dialog lists them, for example
+"muted on panel: 3.20:1, needs 4.5:1" (the `muted` text colour on the
+`panel` background has a contrast of 3.2 and should have 4.5). You can
+**Import anyway** and fix it later, or **Cancel**. To fix a pair, make the
+two colours more different in brightness.
+
+### For editors that understand JSON Schema
+
+`themes/spinwheel-theme.schema.json` describes the format. Add
+`"$schema": "<path or URL of that file>"` as the first line of your theme
+and an editor such as VS Code checks the file as you type and suggests
+the colour names. The app ignores that line. The exact rules and every
+message are in `knowledge/architecture/theme-file-format.md`.
+
+Imported themes stay in this browser on this computer, like the theme
+choice itself: they are not in a backup file or the extension's sync. To
+take one to another computer, export it here and import the file there.
+
 ## Clear done tickets
 
 In **Working on & done**:
@@ -327,8 +454,8 @@ python3 -m http.server 8000
 ## Tests
 
 The logic in `logic.js` (list changes, sections, storage, spin maths, swipe deck) and the
-theme list in `themes.js` (every theme complete, readable contrast) have tests in
-`tests.js`. Either:
+themes in `themes.js` (every theme complete, readable contrast, the theme file
+format, its schema and example, imported themes) have tests in `tests.js`. Either:
 
 - open `http://localhost:8000/tests.html`, where the page title shows `PASS <n>`, or
 - with Node:
@@ -349,7 +476,8 @@ theme list in `themes.js` (every theme complete, readable contrast) have tests i
 |---|---|
 | `index.html` | Page markup |
 | `style.css` | Look and layout; all colours come from the theme |
-| `themes.js` | The colour themes. Loaded first, so the saved theme is there before the page is drawn |
+| `themes.js` | The colour themes, theme files (import, export, checking) and imported themes. Loaded first, so the saved theme is there before the page is drawn |
+| `themes/` | The theme file format as a JSON Schema, and an example theme file |
 | `app.js` | Sections, wheel drawing, spin animation, swipe deck, buttons, saving, browser sync (extension), export and import |
 | `logic.js` | Pure state and sections, the 32-item cap, sync entries and merging, spin maths, swipe-deck shuffling and backup/name-list parsing, no DOM |
 | `tests.js`, `tests.html` | Tests for `logic.js` and `themes.js` |

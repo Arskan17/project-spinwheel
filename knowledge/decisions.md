@@ -3,13 +3,14 @@ type: Decision Record
 title: Design decisions
 description: Choices already made for the spinwheel and the reasons, so new sessions don't reopen them.
 tags: [decisions, design]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-12-10T21:30:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-12T23:20:00Z }
 sources:
   - { id: design, resource: ../docs/superpowers/specs/2026-11-21-spinwheel-design.md, title: Original design spec }
   - { id: sections-session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections implementation session }
   - { id: cap-session, resource: "owner brief in session project-spinwheel-7 (2026-12-04)", title: Cap and extension sync session }
   - { id: clear-session, resource: "owner request in session project-spinwheel-7 (2026-12-06)", title: Clear done tickets session }
   - { id: theme-session, resource: "owner brief in session project-spinwheel-8 (2026-12-10)", title: Theme picker session }
+  - { id: files-session, resource: "owner brief in session project-spinwheel-9 (2026-12-12)", title: Theme import and export session }
 ---
 
 # Stack
@@ -183,8 +184,59 @@ sources:
   its colour from a theme variable, and `::backdrop` inherits variables
   only from 122.
 
+# Theme files: import and export (2026-12-13)[^files-session]
+
+Step 1 of custom themes. Owner brief: users bring themes in and take them
+out as files, in **one predefined JSON format** that is written down and
+validated against exactly; no in-app editor, and themes stay out of the
+workspace backup and out of sync. Full spec:
+[theme file format](/architecture/theme-file-format.md).
+
+- **Flat and hand-writable**: `format`, `version`, `name`, `colors` (the
+  19 tokens), `paints` (6). No id in the file; the app makes one.
+- **Colours kept as written** (`#RRGGBB`, either case), not re-cased, so
+  export then import is identical without a footnote.
+- **Unknown keys are ignored and reported** in a note, with "Did you mean"
+  for a near miss. Refusing them would break files with a harmless extra
+  (`author`, `$schema`); ignoring them silently would hide typos. The
+  JSON Schema does flag them, so an editor underlines the typo.
+- **A newer `version` is refused with one message** and nothing else is
+  judged; a version-1 file must always import (new tokens get derived).
+- **Low contrast warns, never blocks** (owner's rule): same pairs as the
+  built-ins' test, shown with ratio and minimum, Import anyway or Cancel.
+- **A built-in's name is never taken over**: a file called "Nord" is
+  imported as "Nord copy" and the result says so. Refusing it would make
+  the main path (export a built-in, tweak, import) fail on the first try.
+- **Same name as an imported theme: Replace / Keep both / Cancel.**
+  Replace keeps the id and the place in the list, so a theme in use stays
+  in use and other windows repaint; Keep both numbers the name ("Dusk 2").
+- **Cap of 20 imported themes**, with a message to delete one; a
+  same-named file can still replace at the cap. 20 × under 1 KB is far
+  below any storage limit; the cap keeps the picker usable.
+- **File cap 16 KB**, checked before reading and before parsing.
+- **Delete uses the ticket pattern**: saved at once, 10 s Undo (button in
+  the picker, or Ctrl+Z), no confirm dialog. The notice lives **inside the
+  picker list**, because that is where focus is; closing the list hides it
+  but Ctrl+Z still works until the time is up. Deleting the theme in use
+  falls back to Ticket Booth, and Undo selects it again unless another
+  theme was chosen meanwhile.
+- **Own storage key**, `spinwheel:custom-themes`, per computer, beside
+  `spinwheel:theme`; re-validated on every load, bad entries dropped
+  without a word. See [storage](/architecture/storage.md).
+- **The logic is in `themes.js`, not `logic.js`.** The brief says "one
+  validator in the logic layer"; the head script must re-validate stored
+  themes before first paint, and a plain script can't import a module, so
+  the theme logic layer is `themes.js` (pure, unit tested).
+- **The contrast maths moved from `tests.js` to `themes.js`** so the app's
+  warning and the built-ins' test use one copy.
+- **The help link in the import dialog goes to the README on GitHub**
+  (`…/project-spinwheel#make-your-own-theme`): the app has no page of its
+  own for instructions. A fork would have to change that URL.
+- Not done on purpose: see the [roadmap](/roadmap.md).
+
 [^design]: Original design spec
 [^sections-session]: Sections implementation session
 [^cap-session]: Cap and extension sync session
 [^clear-session]: Clear done tickets session
 [^theme-session]: Theme picker session
+[^files-session]: Theme import and export session
