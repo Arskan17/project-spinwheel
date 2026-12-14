@@ -1108,19 +1108,8 @@ test('undo writes the same sync entries back', () => {
 
 // ---- Colour themes (themes.js) ----
 
-const themeRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-const luminance = (hex) => {
-  const [r, g, b] = themeRgb(hex).map((v) => {
-    const c = v / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-};
-// WCAG contrast ratio of two opaque colours.
-const contrast = (a, b) => {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-};
+// The contrast maths lives in themes.js, shared with the import warning.
+const contrast = Themes.contrast;
 
 test('themes: seven themes, Ticket Booth first and the default', () => {
   assertEqual(Themes.themes.map((t) => t.name), [
@@ -1257,32 +1246,572 @@ test('contrast helper matches known WCAG values', () => {
   assertEqual(Math.round(contrast('#777777', '#ffffff') * 100) / 100, 4.48);
 });
 
-// AA: 4.5:1 for text, 3:1 for large bold text and for borders and focus rings.
+// AA: 4.5:1 for text, 3:1 for large bold text and for borders and focus
+// rings. The pairs are Themes.contrastPairs, the list an import is checked against.
 test('themes: every theme meets WCAG AA on its own colour pairs', () => {
   const bad = [];
   for (const t of Themes.themes) {
-    const need = (label, a, b, min) => {
-      const ratio = contrast(a, b);
-      if (ratio < min) bad.push(`${t.id} ${label} ${ratio.toFixed(2)} < ${min}`);
-    };
-    for (const bg of ['page', 'glow', 'panel', 'panelRaised']) need(`text on ${bg}`, t.text, t[bg], 4.5);
-    for (const bg of ['page', 'glow', 'panel']) {
-      need(`muted on ${bg}`, t.muted, t[bg], 4.5);
-      need(`faint on ${bg}`, t.faint, t[bg], 4.5);
-      need(`accent on ${bg}`, t.accent, t[bg], 4.5);
-    }
-    need('accent border on panelRaised', t.accent, t.panelRaised, 3);
-    need('ink on accent', t.ink, t.accent, 4.5);
-    for (const bg of ['card', 'field', 'ticketField']) need(`ink on ${bg}`, t.ink, t[bg], 4.5);
-    // Secondary text on a card is ink at 70% (--ink-soft in style.css).
-    need('soft ink on card', Themes.mix(t.ink, t.card, 0.7), t.card, 4.5);
-    t.paints.forEach((p, i) => need(`ink on paint ${i + 1}`, t.ink, p, 4.5));
-    for (const bg of ['card', 'field', 'ticketField']) need(`cardError on ${bg}`, t.cardError, t[bg], 4.5);
-    need('stampYes on card', t.stampYes, t.card, 3);
-    need('stampNo on card', t.stampNo, t.card, 3);
-    need('error border on panel', t.error, t.panel, 3);
+    for (const p of Themes.contrastProblems(t)) bad.push(`${t.id} ${Themes.contrastText(p)}`);
   }
   assertEqual(bad, []);
+});
+
+// ---- Theme files: format, validator, schema, example ----
+
+// The schema and the example ship as files. Node reads them from disk, the
+// browser (tests.html) fetches them.
+const readText = async (path) => {
+  const url = new URL(path, import.meta.url);
+  if (typeof document !== 'undefined') return (await fetch(url)).text();
+  const { readFileSync } = await import('node:fs');
+  return readFileSync(url, 'utf8');
+};
+let themeSchema = null;
+let exampleText = null;
+try {
+  themeSchema = JSON.parse(await readText('./themes/spinwheel-theme.schema.json'));
+  exampleText = await readText('./themes/example.json');
+} catch { /* the tests below fail with a clear message */ }
+
+// The file object of a built-in theme, to bend out of shape in a test.
+const fileOf = (id = 'ticket-booth') => JSON.parse(Themes.exportThemeFile(Themes.resolveTheme(id)));
+const parseObj = (obj) => Themes.parseThemeFile(JSON.stringify(obj));
+const problemsOf = (change) => {
+  const file = fileOf();
+  change(file);
+  return parseObj(file).problems;
+};
+const NOT_HEX = 'is not a 6-digit hex colour like #FFD166.';
+
+// Just enough JSON Schema for the keywords the theme schema uses. Returns
+// true when `value` fits `schema`.
+const KNOWN_KEYWORDS = ['$schema', '$defs', '$ref', 'title', 'description', 'type', 'const', 'required',
+  'properties', 'additionalProperties', 'items', 'minItems', 'maxItems', 'minLength', 'maxLength', 'pattern'];
+function fitsSchema(value, schema, root = schema) {
+  for (const k of Object.keys(schema)) assert(KNOWN_KEYWORDS.includes(k), `the test can't check the schema keyword ${k}`);
+  if (schema.$ref) {
+    if (!fitsSchema(value, root.$defs[schema.$ref.replace('#/$defs/', '')], root)) return false;
+  }
+  const isObj = typeof value === 'object' && value !== null && !Array.isArray(value);
+  if ('const' in schema && value !== schema.const) return false;
+  if (schema.type === 'object' && !isObj) return false;
+  if (schema.type === 'array' && !Array.isArray(value)) return false;
+  if (schema.type === 'string' && typeof value !== 'string') return false;
+  if (typeof value === 'string') {
+    const length = [...value].length;
+    if (schema.minLength !== undefined && length < schema.minLength) return false;
+    if (schema.maxLength !== undefined && length > schema.maxLength) return false;
+    if (schema.pattern && !new RegExp(schema.pattern, 'u').test(value)) return false;
+  }
+  if (Array.isArray(value)) {
+    if (schema.minItems !== undefined && value.length < schema.minItems) return false;
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) return false;
+    if (schema.items && !value.every((v) => fitsSchema(v, schema.items, root))) return false;
+  }
+  if (isObj) {
+    for (const k of schema.required ?? []) if (!Object.hasOwn(value, k)) return false;
+    for (const [k, v] of Object.entries(value)) {
+      const sub = schema.properties && Object.hasOwn(schema.properties, k) ? schema.properties[k] : null;
+      if (sub ? !fitsSchema(v, sub, root) : schema.additionalProperties === false) return false;
+    }
+  }
+  return true;
+}
+
+test('theme file: the format constants', () => {
+  assertEqual([Themes.FILE_FORMAT, Themes.FILE_VERSION, Themes.MAX_FILE_BYTES, Themes.MAX_THEME_NAME, Themes.MAX_CUSTOM],
+    ['spinwheel-theme', 1, 16384, 40, 20]);
+  assertEqual([Themes.TOKENS.length, Themes.PAINT_COUNT], [19, 6]);
+});
+
+test('theme file: a built-in exports as format, version, name, 19 colours and 6 paints, in that order, with no id', () => {
+  const t = Themes.resolveTheme('dracula');
+  const file = JSON.parse(Themes.exportThemeFile(t));
+  assertEqual(Object.keys(file), ['format', 'version', 'name', 'colors', 'paints']);
+  assertEqual([file.format, file.version, file.name], ['spinwheel-theme', 1, 'Dracula']);
+  assertEqual(Object.keys(file.colors), Themes.TOKENS);
+  assertEqual(file.paints, t.paints);
+  assert(!/"id"|dracula"/.test(Themes.exportThemeFile(t)), 'no id in the file');
+  // The mixed colours are written out as plain hex.
+  assertEqual(file.colors.muted, Themes.mix('#f8f8f2', '#6272a4', 0.5));
+  assert(Themes.exportThemeFile(t).endsWith('}\n'));
+});
+
+test('theme file: export then import gives an identical theme, for all seven built-ins', () => {
+  for (const t of Themes.themes) {
+    const text = Themes.exportThemeFile(t);
+    const r = Themes.parseThemeFile(text);
+    assert(r.ok, `${t.id}: ${r.problems.join(' ')}`);
+    assertEqual([r.problems, r.notes], [[], []], t.id);
+    assertEqual(r.theme.name, t.name, t.id);
+    for (const token of Themes.TOKENS) assertEqual(r.theme[token], t[token], `${t.id}.${token}`);
+    assertEqual(r.theme.paints, t.paints, `${t.id} paints`);
+    assertEqual(Object.keys(r.theme).sort(), ['name', 'paints', ...Themes.TOKENS].sort(), `${t.id}: nothing else`);
+    // Stored and exported again, it is the same text; on the page, the same variables.
+    const stored = Themes.addCustomTheme([], r.theme, 'custom-aaaa1111').theme;
+    assertEqual(Themes.exportThemeFile(stored), text, `${t.id} second export`);
+    assertEqual(Themes.cssVars(stored), Themes.cssVars(t), `${t.id} css`);
+  }
+});
+
+test('theme file: file names', () => {
+  assertEqual(Themes.themeFileName({ name: 'Rosé Pine' }), 'spinwheel-theme-rose-pine.json');
+  assertEqual(Themes.themeFileName({ name: '  My / Theme: 2 ' }), 'spinwheel-theme-my-theme-2.json');
+  assertEqual(Themes.themeFileName({ name: '日本' }), 'spinwheel-theme-theme.json');
+  assertEqual(Themes.themeFileName({ name: '../../etc' }), 'spinwheel-theme-etc.json');
+});
+
+test('theme file: a BOM is stripped; text that is not a string is refused', () => {
+  assert(Themes.parseThemeFile('\ufeff' + Themes.exportThemeFile(Themes.themes[0])).ok);
+  for (const bad of [undefined, null, 5, {}]) assertEqual(Themes.parseThemeFile(bad).problems, ['The file could not be read as text.']);
+});
+
+test('theme file: over 16 KB is refused before parsing', () => {
+  const big = '{"pad":"' + 'x'.repeat(17000) + '"'; // not even valid JSON: the size is reported, not that
+  assertEqual(Themes.parseThemeFile(big).problems, ['The file is 17 KB. A theme file can be at most 16 KB.']);
+  // Bytes, not characters: 6,000 three-byte characters are 18 KB.
+  const file = fileOf();
+  file.note = '€'.repeat(6000);
+  assertEqual(parseObj(file).problems.length, 1);
+  assert(/^The file is \d+ KB\. A theme file can be at most 16 KB\.$/.test(parseObj(file).problems[0]));
+  file.note = 'x'.repeat(6000);
+  assert(parseObj(file).ok, 'the same length in one-byte characters fits');
+});
+
+test('theme file: empty, not JSON, not an object', () => {
+  assertEqual(Themes.parseThemeFile('').problems, ['The file is empty.']);
+  assertEqual(Themes.parseThemeFile(' \n ').problems, ['The file is empty.']);
+  const broken = Themes.parseThemeFile('{ "format": "spinwheel-theme", }');
+  assertEqual(broken.problems.length, 1);
+  assert(/^The file is not valid JSON( \(near line \d+, column \d+\))?\. Look for a missing or extra comma, quote or bracket\.$/.test(broken.problems[0]), broken.problems[0]);
+  assert(!/SyntaxError|Unexpected|position/.test(broken.problems[0]), 'no raw exception text');
+  for (const text of ['[]', '"nord"', '12', 'null', 'true']) {
+    assertEqual(Themes.parseThemeFile(text).problems, ['A theme file must be one JSON object in curly brackets: { … }.'], text);
+  }
+});
+
+test('theme file: a workspace backup is named as such', () => {
+  const backup = L.exportWorkspace(L.loadWorkspace(fakeStorage()), 0);
+  assertEqual(Themes.parseThemeFile(backup).problems,
+    ['This is a spinwheel backup, not a theme file. Import it with “Import…” under Backup & import.']);
+});
+
+test('theme file: format must be spinwheel-theme', () => {
+  assertEqual(problemsOf((f) => { delete f.format; }), ['format is missing. It must be "spinwheel-theme".']);
+  assertEqual(problemsOf((f) => { f.format = 'base16'; }), ['format: “base16” must be "spinwheel-theme".']);
+  assertEqual(problemsOf((f) => { f.format = 1; }), ['format: 1 must be "spinwheel-theme".']);
+});
+
+test('theme file: version must be 1; a newer version is refused with only that message', () => {
+  assertEqual(problemsOf((f) => { delete f.version; }), ['version is missing. It must be 1.']);
+  for (const v of ['1', 0, -1, 1.5, null, true]) {
+    assertEqual(problemsOf((f) => { f.version = v; }), [`version: ${typeof v === 'string' ? '“1”' : v} must be the number 1.`]);
+  }
+  const newer = problemsOf((f) => { f.version = 3; f.colors = {}; f.name = ''; });
+  assertEqual(newer, ['version: this file is version 3, but this app reads version 1 only. Update the app, or export a theme here to get a file it can read.']);
+});
+
+test('theme file: name is 1 to 40 characters after trimming, without control characters', () => {
+  assertEqual(problemsOf((f) => { delete f.name; }), ['name is missing.']);
+  assertEqual(problemsOf((f) => { f.name = 7; }), ['name must be text in quotes, found 7.']);
+  assertEqual(problemsOf((f) => { f.name = '   '; }), ['name is empty. Give the theme a name of 1 to 40 characters.']);
+  assertEqual(problemsOf((f) => { f.name = 'x'.repeat(41); }), ['name is 41 characters long. The most is 40.']);
+  for (const bad of ['a\nb', 'a\tb', 'a\u0000b', 'a\u007fb', 'a\u2028b', 'a\ud800b']) {
+    assertEqual(problemsOf((f) => { f.name = bad; }), ['name contains a character that can’t be shown, such as a line break or a tab.'], show(bad));
+  }
+  const file = fileOf();
+  file.name = '  ' + '🎡'.repeat(40) + ' ';
+  assertEqual(parseObj(file).theme.name, '🎡'.repeat(40), 'trimmed; an emoji counts as one character');
+});
+
+test('theme file: every one of the 19 colours is required', () => {
+  for (const token of Themes.TOKENS) {
+    assertEqual(problemsOf((f) => { delete f.colors[token]; }), [`colors.${token} is missing.`]);
+  }
+  assertEqual(problemsOf((f) => { delete f.colors; }), ['colors is missing. It must hold the 19 colours.']);
+  for (const bad of [[], 'x', 3, null]) {
+    assertEqual(problemsOf((f) => { f.colors = bad; }), ['colors must be an object in curly brackets: { "page": "#1F1A3D", … }.']);
+  }
+});
+
+test('theme file: colours are #RRGGBB only', () => {
+  const bad = ['#ff0', '#FFD16', '#FFD1667', '#FFD166FF', 'FFD166', 'red', 'rgb(255, 209, 102)', 'var(--accent)',
+    'url(https://example.com/x)', ' #FFD166', '#FFD166 ', '#GGGGGG', '#ffd166;color:red', ''];
+  for (const value of bad) {
+    assertEqual(problemsOf((f) => { f.colors.accent = value; }), [`colors.accent: “${value}” ${NOT_HEX}`], show(value));
+  }
+  assertEqual(problemsOf((f) => { f.colors.accent = 255; }), [`colors.accent: 255 ${NOT_HEX}`]);
+  assertEqual(problemsOf((f) => { f.colors.accent = null; }), [`colors.accent: null ${NOT_HEX}`]);
+  assertEqual(problemsOf((f) => { f.colors.accent = ['#FFD166']; }), [`colors.accent: a list ${NOT_HEX}`]);
+  assertEqual(problemsOf((f) => { f.colors.accent = 'x'.repeat(500); }), [`colors.accent: “${'x'.repeat(30)}…” ${NOT_HEX}`], 'a long value is cut');
+  for (const good of ['#ffd166', '#FFD166', '#FfD166', '#000000']) {
+    assertEqual(problemsOf((f) => { f.colors.accent = good; }), [], good);
+  }
+});
+
+test('theme file: exactly 6 paints, each #RRGGBB', () => {
+  assertEqual(problemsOf((f) => { delete f.paints; }), ['paints is missing. It must be a list of 6 colours.']);
+  assertEqual(problemsOf((f) => { f.paints = { 0: '#EF5B3E' }; }), ['paints must be a list in square brackets: [ "#EF5B3E", … ].']);
+  assertEqual(problemsOf((f) => { f.paints.pop(); }), ['paints needs 6 colours, found 5.']);
+  assertEqual(problemsOf((f) => { f.paints.push('#000000'); }), ['paints needs 6 colours, found 7.']);
+  assertEqual(problemsOf((f) => { f.paints = []; }), ['paints needs 6 colours, found 0.']);
+  assertEqual(problemsOf((f) => { f.paints[2] = 'teal'; }), [`paints, colour 3: “teal” ${NOT_HEX}`]);
+  assertEqual(problemsOf((f) => { f.paints[5] = 9; }), [`paints, colour 6: 9 ${NOT_HEX}`]);
+});
+
+test('theme file: every problem is reported at once, in file order', () => {
+  const r = parseObj({
+    format: 'theme', version: '1', name: '',
+    colors: { ...fileOf().colors, accent: '#ff0', cardError: undefined, page: 'navy' },
+    paints: ['#EF5B3E', 'orange', '#2FA59A', '#5189E5', '#B76AD4'],
+  });
+  assertEqual(r.ok, false);
+  assertEqual(r.theme, null);
+  assertEqual(r.problems, [
+    'format: “theme” must be "spinwheel-theme".',
+    'version: “1” must be the number 1.',
+    'name is empty. Give the theme a name of 1 to 40 characters.',
+    `colors.page: “navy” ${NOT_HEX}`,
+    `colors.accent: “#ff0” ${NOT_HEX}`,
+    'colors.cardError is missing.',
+    'paints needs 6 colours, found 5.',
+    `paints, colour 2: “orange” ${NOT_HEX}`,
+  ]);
+  assertEqual(parseObj({}).problems, [
+    'format is missing. It must be "spinwheel-theme".', 'version is missing. It must be 1.', 'name is missing.',
+    'colors is missing. It must hold the 19 colours.', 'paints is missing. It must be a list of 6 colours.',
+  ]);
+});
+
+test('theme file: unknown keys are ignored and named in the notes; $schema is allowed', () => {
+  const file = fileOf();
+  file.author = 'me';
+  file.colors.highlight = '#FFFFFF';
+  file.$schema = './spinwheel-theme.schema.json';
+  const r = parseObj(file);
+  assert(r.ok);
+  assertEqual(r.notes, [
+    '“highlight” in colors is not part of the format and was ignored.',
+    '“author” is not part of the format and was ignored.',
+  ]);
+  assert(!('author' in r.theme) && !('highlight' in r.theme) && !('$schema' in r.theme));
+});
+
+test('theme file: a mistyped key is a missing colour plus a hint', () => {
+  const file = fileOf();
+  file.colors.acent = file.colors.accent;
+  delete file.colors.accent;
+  file.paint = file.paints;
+  delete file.paints;
+  const r = parseObj(file);
+  assertEqual(r.problems, ['colors.accent is missing.', 'paints is missing. It must be a list of 6 colours.']);
+  assertEqual(r.notes, [
+    '“acent” in colors is not part of the format and was ignored. Did you mean “accent”?',
+    '“paint” is not part of the format and was ignored. Did you mean “paints”?',
+  ]);
+});
+
+test('theme file: __proto__, constructor and inherited keys are never followed', () => {
+  const colors = JSON.stringify(fileOf().colors);
+  const paints = JSON.stringify(fileOf().paints);
+  // Everything sits under __proto__: none of it counts.
+  const hidden = Themes.parseThemeFile(`{"__proto__": {"format": "spinwheel-theme", "version": 1, "name": "X", "colors": ${colors}, "paints": ${paints}}}`);
+  assertEqual(hidden.ok, false);
+  assertEqual(hidden.problems.length, 5);
+  const inColors = Themes.parseThemeFile(`{"format": "spinwheel-theme", "version": 1, "name": "X", "colors": {"__proto__": ${colors}}, "paints": ${paints}}`);
+  assertEqual(inColors.problems.length, 19, 'colours under __proto__ are all missing');
+  const extra = Themes.parseThemeFile(`{"format": "spinwheel-theme", "version": 1, "name": "X", "colors": ${colors.slice(0, -1)}, "__proto__": {"x": 1}, "constructor": 1, "toString": 2}, "paints": ${paints}, "constructor": {"prototype": {"polluted": true}}, "__proto__": {"polluted": true}}`);
+  assert(extra.ok, extra.problems.join(' '));
+  assertEqual(extra.notes.length, 5);
+  assertEqual({}.polluted, undefined);
+  assertEqual(Object.getPrototypeOf(extra.theme), Object.prototype);
+  assertEqual(Object.keys(extra.theme).sort(), ['name', 'paints', ...Themes.TOKENS].sort());
+  // "name": a token name that Object.prototype also has would be read as own only.
+  assertEqual(problemsOf((f) => { f.name = { toString: () => 'x' }; }).length, 1);
+});
+
+test('theme file: the schema matches TOKENS, PAINT_COUNT and the limits', () => {
+  assert(themeSchema, 'themes/spinwheel-theme.schema.json could not be read');
+  const p = themeSchema.properties;
+  assertEqual(themeSchema.required, ['format', 'version', 'name', 'colors', 'paints']);
+  assertEqual(Object.keys(p), ['$schema', 'format', 'version', 'name', 'colors', 'paints']);
+  assertEqual([p.format.const, p.version.const], [Themes.FILE_FORMAT, Themes.FILE_VERSION]);
+  assertEqual([p.name.minLength, p.name.maxLength], [1, Themes.MAX_THEME_NAME]);
+  assertEqual(p.colors.required, Themes.TOKENS, 'required colours');
+  assertEqual(Object.keys(p.colors.properties), Themes.TOKENS, 'colour properties');
+  assertEqual([p.paints.minItems, p.paints.maxItems], [Themes.PAINT_COUNT, Themes.PAINT_COUNT]);
+  for (const token of Themes.TOKENS) {
+    assertEqual(p.colors.properties[token].$ref, '#/$defs/colour', token);
+    assert(p.colors.properties[token].description.length > 10, `${token} has a description`);
+  }
+  assertEqual(p.paints.items.$ref, '#/$defs/colour');
+  const colour = new RegExp(themeSchema.$defs.colour.pattern, 'u');
+  for (const s of ['#FFD166', '#ffd166', '#ff0', '#FFD166FF', 'red', 'FFD166', '#GGGGGG', ' #FFD166', '#FFD166\n']) {
+    assertEqual(colour.test(s), Themes.HEX.test(s), show(s));
+  }
+});
+
+test('theme file: the example is complete, valid, fits the schema and meets AA', () => {
+  assert(exampleText, 'themes/example.json could not be read');
+  const example = JSON.parse(exampleText);
+  assertEqual(Object.keys(example), ['$schema', 'format', 'version', 'name', 'colors', 'paints']);
+  assertEqual(Object.keys(example.colors), Themes.TOKENS, 'tokens, in order');
+  assert(fitsSchema(example, themeSchema), 'fits the schema');
+  const r = Themes.parseThemeFile(exampleText);
+  assertEqual([r.ok, r.problems, r.notes], [true, [], []]);
+  assertEqual(Themes.contrastProblems(r.theme).map(Themes.contrastText), []);
+  assert(!Themes.isBuiltInName(r.theme.name), 'not a built-in name');
+  // What Export writes for it is the example, apart from the $schema line and paints on one line.
+  delete example.$schema;
+  assertEqual(JSON.parse(Themes.exportThemeFile(r.theme)), example);
+});
+
+test('theme file: the schema and the validator agree on what is valid', () => {
+  assert(themeSchema, 'schema');
+  const cases = [
+    (f) => f,
+    (f) => { f.$schema = 'x'; },
+    (f) => { delete f.format; }, (f) => { f.format = 'x'; },
+    (f) => { delete f.version; }, (f) => { f.version = 2; }, (f) => { f.version = '1'; }, (f) => { f.version = 0; },
+    (f) => { delete f.name; }, (f) => { f.name = ''; }, (f) => { f.name = ' '; }, (f) => { f.name = 'x'.repeat(40); },
+    (f) => { f.name = 'x'.repeat(41); }, (f) => { f.name = 'a\nb'; }, (f) => { f.name = 4; }, (f) => { f.name = 'Rosé 🎡'; },
+    (f) => { delete f.colors; }, (f) => { f.colors = []; }, (f) => { f.colors.ink = '#fff'; }, (f) => { f.colors.ink = 0; },
+    (f) => { f.colors.ink = '#abcdef'; },
+    (f) => { delete f.paints; }, (f) => { f.paints = {}; }, (f) => { f.paints.pop(); }, (f) => { f.paints.push('#000000'); },
+    (f) => { f.paints[0] = 'red'; }, (f) => { f.paints[5] = null; },
+    ...Themes.TOKENS.map((token) => (f) => { delete f.colors[token]; }),
+    ...Themes.TOKENS.map((token) => (f) => { f.colors[token] = 'rgb(0 0 0)'; }),
+  ];
+  cases.forEach((change, i) => {
+    const file = fileOf('nord');
+    change(file);
+    assertEqual(fitsSchema(file, themeSchema), parseObj(file).ok, `case ${i}: ${change}`);
+  });
+  for (const t of Themes.themes) assert(fitsSchema(fileOf(t.id), themeSchema), t.id);
+  // The one planned difference: the schema flags unknown keys (an editor
+  // underlines the typo), the app imports the file and says what it ignored.
+  const extra = fileOf();
+  extra.author = 'me';
+  assertEqual([fitsSchema(extra, themeSchema), parseObj(extra).ok, parseObj(extra).notes.length], [false, true, 1]);
+});
+
+// ---- Imported themes: names, the list, storage ----
+
+const fields = (name, id = 'ticket-booth') => ({ ...parseObj(fileOf(id)).theme, name });
+const listOf = (...namesIn) => namesIn.reduce(
+  (list, name, i) => Themes.addCustomTheme(list, fields(name), `custom-test${String(i).padStart(4, '0')}`).list, []);
+
+test('imported themes: a built-in name cannot be taken over', () => {
+  for (const t of Themes.themes) {
+    assert(Themes.isBuiltInName(t.name));
+    assertEqual(Themes.importName(t.name), `${t.name} copy`);
+  }
+  assert(Themes.isBuiltInName('  nord '), 'case and spaces do not matter');
+  assertEqual(Themes.importName('NORD'), 'NORD copy');
+  assertEqual(Themes.importName('Dusk'), 'Dusk');
+  assert(!Themes.isBuiltInName('Nord copy'));
+});
+
+test('imported themes: the same name as an imported one is found; "keep both" numbers it', () => {
+  const list = listOf('Dusk', 'Nord copy');
+  assertEqual(Themes.findCustomByName(list, ' dusk ').id, 'custom-test0000');
+  assertEqual(Themes.findCustomByName(list, 'Dawn'), null);
+  assertEqual(Themes.freeThemeName(list, 'Dawn'), 'Dawn');
+  assertEqual(Themes.freeThemeName(list, 'Dusk'), 'Dusk 2');
+  assertEqual(Themes.freeThemeName(listOf('Dusk', 'Dusk 2'), 'dusk'), 'dusk 3');
+  assertEqual(Themes.freeThemeName(list, 'Nord'), 'Nord 2', 'built-in names are taken too');
+  const long = 'x'.repeat(40);
+  const numbered = Themes.freeThemeName(listOf(long), long);
+  assertEqual(numbered, 'x'.repeat(38) + ' 2');
+  assertEqual([...Themes.importName('Catppuccin Mocha'.padEnd(40, '!'))].length <= 40, true);
+});
+
+test('imported themes: add, replace and remove return new lists and frozen themes', () => {
+  const list = listOf('Dusk', 'Dawn');
+  const before = JSON.stringify(list);
+  const added = Themes.addCustomTheme(list, fields('Noon', 'nord'), 'custom-noon0001');
+  assertEqual(added.list.map((t) => t.name), ['Dusk', 'Dawn', 'Noon']);
+  assertEqual([added.theme.id, added.theme.custom, added.theme.page], ['custom-noon0001', true, '#2e3440']);
+  assert(Object.isFrozen(added.theme) && Object.isFrozen(added.theme.paints));
+
+  const replaced = Themes.replaceCustomTheme(added.list, 'custom-test0000', fields('Dusk', 'dracula'));
+  assertEqual(replaced.list.map((t) => t.id), ['custom-test0000', 'custom-test0001', 'custom-noon0001'], 'same id, same place');
+  assertEqual(replaced.theme.page, '#282a36');
+  assertEqual(Themes.replaceCustomTheme(list, 'custom-nope0000', fields('X')).error, 'missing');
+
+  const removed = Themes.removeCustomTheme(added.list, 'custom-test0001');
+  assertEqual([removed.list.map((t) => t.name), removed.removed.name, removed.index], [['Dusk', 'Noon'], 'Dawn', 1]);
+  assertEqual(Themes.removeCustomTheme(list, 'nord').removed, null, 'a built-in is not in the list');
+  const back = Themes.restoreCustomTheme(removed.list, removed.removed, removed.index);
+  assertEqual(back.list.map((t) => t.name), ['Dusk', 'Dawn', 'Noon'], 'undo puts it back in place');
+  assertEqual(Themes.restoreCustomTheme(back.list, removed.removed, 1).error, 'there', 'never twice');
+  assertEqual(JSON.stringify(list), before, 'the list passed in is untouched');
+});
+
+test('imported themes: at most 20', () => {
+  let list = [];
+  for (let i = 0; i < 20; i++) list = Themes.addCustomTheme(list, fields(`T${i}`), Themes.newCustomId(list)).list;
+  assertEqual(list.length, 20);
+  const more = Themes.addCustomTheme(list, fields('One more'), Themes.newCustomId(list));
+  assertEqual([more.error, more.theme, more.list.length], ['full', null, 20]);
+  assertEqual(Themes.replaceCustomTheme(list, list[3].id, fields('T3', 'nord')).error, null, 'replacing still works at the cap');
+  assertEqual(Themes.restoreCustomTheme(list, Themes.addCustomTheme([], fields('Z'), 'custom-zzzz0000').theme, 0).error, 'full');
+});
+
+test('imported themes: ids are custom-…, unique, and never a built-in id', () => {
+  let list = [];
+  const seen = new Set();
+  for (let i = 0; i < 20; i++) {
+    const id = Themes.newCustomId(list);
+    assert(/^custom-[a-z0-9]{8}$/.test(id), id);
+    assert(!seen.has(id));
+    seen.add(id);
+    list = Themes.addCustomTheme(list, fields(`T${i}`), id).list;
+  }
+  assert(Themes.themes.every((t) => !t.id.startsWith('custom-')));
+  // A repeated random value is retried until the id is free.
+  const values = [0, 0, 0, 0, 0, 0, 0, 0, ...Array(8).fill(0.5)];
+  const id = Themes.newCustomId([{ id: 'custom-00000000' }], () => values.shift());
+  assertEqual(id, 'custom-iiiiiiii');
+});
+
+test('imported themes: saved under their own key, and read back identical', () => {
+  assertEqual(Themes.CUSTOM_KEY, 'spinwheel:custom-themes');
+  const storage = fakeStorage();
+  L.saveWorkspace(storage, L.loadWorkspace(storage));
+  const workspace = storage.data[L.WORKSPACE_KEY];
+  const list = listOf('Dusk', 'Dawn');
+  assert(Themes.saveCustomThemes(storage, list));
+  assertEqual(Object.keys(storage.data).sort(), [L.WORKSPACE_KEY, Themes.CUSTOM_KEY].sort());
+  assertEqual(storage.data[L.WORKSPACE_KEY], workspace, 'the workspace is untouched');
+  const loaded = Themes.loadCustomThemes(storage);
+  assertEqual(loaded, list);
+  assert(loaded.every((t, i) => Themes.sameTheme(t, list[i]) && Object.isFrozen(t)));
+  assertEqual(Themes.saveCustomThemes({ setItem() { throw new Error('quota'); } }, list), false);
+  assertEqual(Themes.saveCustomThemes(null, list), false);
+});
+
+test('imported themes: not in a backup, not in browser sync, not counted as sections or items', () => {
+  const storage = fakeStorage();
+  Themes.saveCustomThemes(storage, listOf('Dusk'));
+  Themes.saveTheme(storage, 'custom-test0000');
+  const ws = L.loadWorkspace(storage);
+  assert(!/custom|Dusk|theme/i.test(L.exportWorkspace(ws, 0)), 'export');
+  assert(!/custom|Dusk|theme/i.test(JSON.stringify(L.toSyncItems(ws))), 'sync');
+  assertEqual([ws.sections.length, ws.sections[0].wheel.length, ws.sections[0].pile.length], [1, 0, 0]);
+});
+
+test('imported themes: corrupt or tampered storage never throws; bad entries are dropped', () => {
+  const good = JSON.parse(Themes.exportThemeFile(Themes.resolveTheme('nord')));
+  const entry = (id, change = () => {}) => {
+    const e = { id, name: good.name, colors: { ...good.colors }, paints: [...good.paints] };
+    change(e);
+    return e;
+  };
+  for (const text of [null, undefined, '', 'nope', '[]', '{}', '{"themes":{}}', '{"themes":"x"}', 'null', '42',
+    '{"themes":[null,1,"x",[],{}]}', '{"__proto__":{"themes":[]}}', 'x'.repeat(400000)]) {
+    assertEqual(Themes.parseCustomThemes(text), [], show(String(text).slice(0, 30)));
+  }
+  const stored = JSON.stringify({ version: 1, themes: [
+    entry('custom-good0001'),
+    entry('custom-good0001', (e) => { e.name = 'Same id'; }),
+    entry('nord'),
+    entry('custom-BAD'),
+    entry('custom-x'),
+    entry(7),
+    entry('custom-bad00001', (e) => { e.colors.page = 'url(javascript:alert(1))'; }),
+    entry('custom-bad00002', (e) => { e.colors.accent = 'red;} body{display:none'; }),
+    entry('custom-bad00003', (e) => { delete e.colors.ink; }),
+    entry('custom-bad00004', (e) => { e.paints.pop(); }),
+    entry('custom-bad00005', (e) => { e.paints[0] = '#fff'; }),
+    entry('custom-bad00006', (e) => { e.name = 'a\nb'; }),
+    entry('custom-bad00007', (e) => { e.name = 'x'.repeat(41); }),
+    entry('custom-bad00008', (e) => { delete e.name; }),
+    entry('custom-good0002', (e) => { e.name = '<img src=x onerror=alert(1)>'; e.extra = 1; }),
+  ] });
+  const list = Themes.parseCustomThemes(stored);
+  assertEqual(list.map((t) => t.id), ['custom-good0001', 'custom-good0002']);
+  assertEqual(list[1].name, '<img src=x onerror=alert(1)>', 'an odd name is only text');
+  assert(!('extra' in list[1]));
+  for (const t of list) {
+    for (const token of Themes.TOKENS) assert(Themes.HEX.test(t[token]));
+    assert(t.paints.length === 6 && t.paints.every((p) => Themes.HEX.test(p)));
+  }
+  assertEqual(Themes.loadCustomThemes({ getItem() { throw new Error('blocked'); } }), []);
+  assertEqual(Themes.loadCustomThemes(null), []);
+  const many = { version: 1, themes: Array.from({ length: 30 }, (_, i) => entry(`custom-many${String(i).padStart(4, '0')}`)) };
+  assertEqual(Themes.parseCustomThemes(JSON.stringify(many)).length, 20, 'never more than the cap');
+});
+
+test('imported themes: the saved id resolves to an imported theme, or to Ticket Booth when it is gone', () => {
+  const list = listOf('Dusk');
+  try {
+    Themes.setCustomThemes(list);
+    assertEqual(Themes.customThemes.map((t) => t.name), ['Dusk']);
+    assert(Themes.resolveTheme('custom-test0000') === Themes.customThemes[0]);
+    const storage = fakeStorage({ [Themes.THEME_KEY]: 'custom-test0000' });
+    assertEqual(Themes.loadTheme(storage).name, 'Dusk');
+    assert(Themes.saveTheme(storage, 'custom-test0000'));
+    assertEqual(storage.data[Themes.THEME_KEY], 'custom-test0000');
+    Themes.setCustomThemes([]);
+    assertEqual(Themes.loadTheme(storage).id, 'ticket-booth', 'deleted: falls back');
+    assertEqual(Themes.resolveTheme('custom-test0000').id, 'ticket-booth');
+    // A built-in can't be shadowed by a stored theme with its id.
+    Themes.setCustomThemes([{ ...list[0], id: 'nord', name: 'Fake' }]);
+    assertEqual(Themes.resolveTheme('nord').name, 'Nord');
+  } finally {
+    Themes.setCustomThemes([]);
+  }
+});
+
+test('imported themes: sameTheme compares content', () => {
+  const [a] = listOf('Dusk');
+  const [b] = listOf('Dusk');
+  assert(a !== b && Themes.sameTheme(a, b));
+  assert(!Themes.sameTheme(a, Themes.replaceCustomTheme([a], a.id, fields('Dusk', 'nord')).theme), 'colours');
+  assert(!Themes.sameTheme(a, Themes.replaceCustomTheme([a], a.id, fields('Dusk!')).theme), 'name');
+  assert(!Themes.sameTheme(a, Themes.themes[0]), 'id');
+});
+
+test('cssString: a name from a file cannot leave the CSS string', () => {
+  assertEqual(Themes.cssString('Nord'), '"Nord"');
+  assertEqual(Themes.cssString('a"b'), '"a\\"b"');
+  assertEqual(Themes.cssString('a\\'), '"a\\\\"');
+  assertEqual(Themes.cssString('a\nb'), '"a\\a b"');
+  const nasty = '"; } body { display: none } </style><script>alert(1)</script>';
+  const out = Themes.cssString(nasty);
+  // Every quote inside is escaped, so the only bare quotes are the first and last characters.
+  assertEqual(out.slice(1, -1).replace(/\\["\\]/g, '').includes('"'), false);
+  assertEqual(Themes.cssVars({ ...Themes.themes[0], name: nasty })['--theme-name'], out);
+});
+
+test('contrast: the pairs checked, and what an import is warned about', () => {
+  const t = Themes.resolveTheme('ticket-booth');
+  const pairs = Themes.contrastPairs(t);
+  assertEqual(pairs.length, 31);
+  assertEqual(pairs.map((p) => p.label), [
+    'text on page', 'text on glow', 'text on panel', 'text on panelRaised',
+    'muted on page', 'faint on page', 'accent on page', 'muted on glow', 'faint on glow', 'accent on glow',
+    'muted on panel', 'faint on panel', 'accent on panel',
+    'accent on panelRaised (border)', 'ink on accent', 'ink on card', 'ink on field', 'ink on ticketField',
+    'ink at 70% on card', 'ink on paint 1', 'ink on paint 2', 'ink on paint 3', 'ink on paint 4', 'ink on paint 5', 'ink on paint 6',
+    'cardError on card', 'cardError on field', 'cardError on ticketField',
+    'stampYes on card (large text)', 'stampNo on card (large text)', 'error on panel (border)',
+  ]);
+  assertEqual(pairs.filter((p) => p.min === 3).length, 4);
+  assertEqual(Themes.contrastProblems(t), []);
+
+  // Grey text on a grey panel and a dark slice: valid as a file, low in contrast.
+  const low = { ...fields('Low'), muted: '#777777', panel: '#555555', paints: ['#222222', ...t.paints.slice(1)] };
+  const text = Themes.contrastProblems(low).map(Themes.contrastText);
+  assert(text.includes('muted on panel: 1.66:1, needs 4.5:1'), text.join(' | '));
+  assert(text.some((line) => /^ink on paint 1: 1\.\d\d:1, needs 4\.5:1$/.test(line)), text.join(' | '));
+  assert(text.every((line) => /^.+: \d+\.\d\d:1, needs (4\.5|3):1$/.test(line)));
+  const ratios = Themes.contrastProblems(low).map((p) => p.ratio / p.min);
+  assertEqual(ratios, [...ratios].sort((a, b) => a - b), 'worst first');
+  assert(parseObj({ ...fileOf(), colors: { ...fileOf().colors, muted: '#777777', panel: '#555555' } }).ok, 'low contrast is not a validation problem');
+  // Rounded down: 4.499 must not read as 4.50.
+  assertEqual(Themes.contrastText({ label: 'x', ratio: 4.4999, min: 4.5 }), 'x: 4.49:1, needs 4.5:1');
 });
 
 // ---- report ----

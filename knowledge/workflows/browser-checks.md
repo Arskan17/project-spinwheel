@@ -3,11 +3,12 @@ type: Playbook
 title: Headless browser checks
 description: Driving the spinwheel in user-local headless Chromium (Playwright) for UI checks and screenshots, and the traps already hit.
 tags: [workflow, testing, playwright]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-12-10T21:30:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-12T23:20:00Z }
 sources:
   - { id: hc-readme, resource: ~/.local/share/headless-chromium/README.md, title: Headless Chromium setup notes }
   - { id: session, resource: "session project-spinwheel-5 (2026-11-27)", title: Sections session }
   - { id: themes, resource: "session project-spinwheel-8 (2026-12-10)", title: Theme picker session }
+  - { id: files, resource: "session project-spinwheel-9 (2026-12-13)", title: Theme import and export session }
 ---
 
 # Setup
@@ -123,6 +124,41 @@ ideas are what matter).
 - **Contact sheet** (`sheet.mjs`): screenshots as data URLs in a small
   HTML grid, then one full-page screenshot of that.
 
+# Theme files: import, export, delete (2026-12-13)[^files]
+
+Script `/tmp/sw9/themes.mjs` (tmpfs; the ideas are what matter), 808
+checks at 1440 + 360 px, 417 at 960.
+
+- **Import**: `page.setInputFiles('#theme-file', path)`; for an invalid or
+  low-contrast file wait for `#theme-dialog[open]`, read
+  `#theme-dialog-list li`, click a button in `#theme-dialog-actions`.
+  After a clean import wait for `#theme-status` to fill.
+- **Nothing but the theme keys is written**: wrap
+  `Storage.prototype.setItem` and count per key, **only when
+  `this === localStorage`** (the seeding flag in `sessionStorage` counted
+  as a write at first).
+- **No flash with an imported theme**: same idea as for built-ins; observe
+  `document` with `subtree: true` (`document.documentElement` is still
+  null when an init script runs, so observing it throws) and read
+  `--page` from `documentElement.style` when `<body>` appears and at the
+  first frame.
+- **Canvas repainted**: don't sample one pixel (the top of the frame has a
+  bulb at some sizes); count the pixels that have exactly the new panel
+  colour and check the old one is gone.
+- **Hostile input**: names such as `<img src=x onerror=…>` and
+  `"; } body { display: none } /*` must show as text, leave `window.__xss`
+  unset, and survive a reload with `app.js` blocked (the name then comes
+  from `--theme-name`); colour values such as `url(…)` must be refused.
+- **Panel + tab**: put the tab on another section with an inline rename
+  open (press `End` first: the editor selects its text), import / replace
+  / delete / undo in the panel, and check the tab's theme, its picker, the
+  rename's text and focus, zero writes and zero list rebuilds in the tab.
+- **Sync stand-in**: with the fake `chrome.storage.sync`, count `set` and
+  `remove` before and after theme actions; they must not move.
+- **Contrast of new controls**: composite each element's colour over its
+  backgrounds in all seven built-in themes, in the open picker (with an
+  Undo notice and a status line) and in the dialog; rings at 3:1.
+
 # Traps already hit[^session]
 
 - `.section-pick >> text=Work` also matches "working" in another pill's meta
@@ -137,6 +173,18 @@ ideas are what matter).
   `waitForFunction`, same as the dialog-close trap above.
 - `navigator.clipboard` is missing on plain `http://`; the Copy list button
   then selects the text instead, so check the status text, not the clipboard.
+
+- A file chooser opened by a **key press** needs a `filechooser` listener
+  registered *before* the key: Playwright starts intercepting choosers only
+  once a listener exists, and headless Chromium cancels one nobody
+  intercepts. `Promise.all([page.waitForEvent('filechooser'),
+  page.keyboard.press('Enter')])` raced about 1 time in 12 (the page log
+  showed click → file input click → `cancel`). Use
+  `page.once('filechooser', …)`, one round trip, then the key.
+- Reading the canvas with `getImageData` in a check logs Chrome's
+  "willReadFrequently" warning; filter it out of the console-error list.
+- The 2026-12-10 picker suite expected one Tab to leave the theme list.
+  With Import and Export inside it, Tab now goes Import → Export → out.
 
 [^hc-readme]: Headless Chromium setup notes
 - A script `el.focus()` only shows `:focus-visible` after a real key press
@@ -153,3 +201,4 @@ ideas are what matter).
 
 [^session]: Sections session
 [^themes]: Theme picker session
+[^files]: Theme import and export session

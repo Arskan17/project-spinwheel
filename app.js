@@ -56,6 +56,12 @@ const el = {
   skippedDialog: $('skipped-dialog'), skippedTitle: $('skipped-title'), skippedText: $('skipped-text'),
   skippedCopy: $('skipped-copy'), copyStatus: $('copy-status'),
   theme: $('theme'), themeButton: $('theme-button'), themeName: $('theme-name'), themeMenu: $('theme-menu'),
+  themeBuiltIn: $('theme-builtin'), themeCustom: $('theme-custom'),
+  themeImport: $('theme-import'), themeExport: $('theme-export'), themeFile: $('theme-file'),
+  themeStatus: $('theme-status'),
+  themeUndo: $('theme-undo'), themeUndoText: $('theme-undo-text'), themeUndoBtn: $('theme-undo-btn'),
+  themeDialog: $('theme-dialog'), themeDialogTitle: $('theme-dialog-title'), themeDialogText: $('theme-dialog-text'),
+  themeDialogList: $('theme-dialog-list'), themeDialogActions: $('theme-dialog-actions'),
 };
 
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
@@ -1017,6 +1023,10 @@ for (const type of ['pointerup', 'pointercancel']) {
 
 const UNDO_MS = 10_000;
 let undo = null; // { sectionId, batches, count, label, timer, deadline, left }
+// Deleting an imported theme has its own Undo notice (see "Theme picker").
+// Ctrl+Z undoes whichever delete came last.
+let themeUndo = null; // { entries, timer, deadline, left, paused }
+let lastDelete = null; // 'tickets' or 'theme'
 
 function startUndo(batch, label) {
   if (undo && undo.sectionId !== ws.activeId) endUndo();
@@ -1027,6 +1037,7 @@ function startUndo(batch, label) {
   } else {
     undo = { sectionId: ws.activeId, batches: [batch], count: batch.items.length, label };
   }
+  lastDelete = 'tickets';
   armUndo(UNDO_MS);
   renderUndo();
 }
@@ -1107,6 +1118,9 @@ el.undo.addEventListener('focusout', () => setTimeout(resumeUndo, 0));
 // Ctrl+Z / ⌘Z undoes a delete, except while typing in a field.
 document.addEventListener('keydown', (e) => {
   if (!undo || e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+  // One press undoes one delete: the theme picker's handler takes it when a
+  // theme was deleted last, and stays out (defaultPrevented) otherwise.
+  if (e.defaultPrevented || (themeUndo && lastDelete === 'theme')) return;
   if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
   if (document.querySelector('dialog[open]')) return;
   e.preventDefault();
@@ -1209,7 +1223,9 @@ el.importFile.addEventListener('change', async () => {
 function importBackup(text) {
   const parsed = parseAnyBackup(text);
   if (!parsed) {
-    setStatus('That file isn’t a spinwheel backup.', true);
+    setStatus(/"format"\s*:\s*"spinwheel-theme"/.test(text)
+      ? 'That’s a theme file, not a backup. Import it with “Import theme…” in the theme picker at the top.'
+      : 'That file isn’t a spinwheel backup.', true);
     return;
   }
   const section = activeSection(ws);
@@ -1580,10 +1596,14 @@ el.deleteDialog.addEventListener('close', () => {
 
 // ---------- Theme picker ----------
 
-// A button that opens a short list of radio buttons, one per theme. Radios
-// bring arrow keys, "3 of 7" and "checked" for screen readers with them.
-const themeRadios = Themes.themes.map((t) => {
+// A button that opens a short list of radio buttons, one per theme: the
+// built-in ones, then "Your themes" (imported from theme files, each with a
+// delete button), then Import and Export. Radios bring arrow keys, "3 of 7"
+// and "checked" for screen readers with them.
+function themeRow(t) {
   const radio = make('input', { type: 'radio', name: 'theme', value: t.id });
+  // Colours and names of an imported theme come from a file: the colours
+  // are validated #RRGGBB, the name is only ever set as text.
   const chips = make('span', { className: 'theme-chips' },
     [t.page, t.accent, t.paints[0], t.paints[2], t.card].map((color) => {
       const chip = make('i');
@@ -1591,49 +1611,86 @@ const themeRadios = Themes.themes.map((t) => {
       return chip;
     }));
   chips.setAttribute('aria-hidden', 'true');
-  el.themeMenu.append(make('label', { className: 'theme-option' }, [radio, chips, make('span', { textContent: t.name })]));
-  return radio;
-});
+  const label = make('label', { className: 'theme-option' },
+    [radio, chips, make('span', { className: 'theme-option-name', textContent: t.name })]);
+  if (!t.custom) return label;
+  const del = make('button', { type: 'button', className: 'theme-delete', textContent: '✕', title: 'Delete this theme' });
+  del.dataset.id = t.id;
+  del.setAttribute('aria-label', `Delete theme ${t.name}`);
+  return make('div', { className: 'theme-row' }, [label, del]);
+}
+
+el.themeBuiltIn.append(...Themes.themes.map(themeRow));
+
+const themeRadios = () => [...el.themeMenu.querySelectorAll('input[name="theme"]')];
+const themeRadio = (id) => themeRadios().find((r) => r.value === id);
+const isImported = (id) => Themes.customThemes.some((t) => t.id === id);
+
+// Rebuild "Your themes". Focus stays on the same theme's radio or delete
+// button if it is still there.
+function renderCustomThemes() {
+  const active = document.activeElement;
+  const focused = el.themeCustom.contains(active)
+    ? { id: active.value || active.dataset.id, del: active.classList.contains('theme-delete') }
+    : null;
+  el.themeCustom.replaceChildren(el.themeCustom.firstElementChild, ...Themes.customThemes.map(themeRow));
+  el.themeCustom.hidden = Themes.customThemes.length === 0;
+  renderTheme();
+  if (!focused) return;
+  const again = focused.del
+    ? el.themeCustom.querySelector(`.theme-delete[data-id="${CSS.escape(focused.id)}"]`)
+    : themeRadio(focused.id);
+  (again ?? themeRadios().find((r) => r.checked) ?? el.themeImport).focus();
+}
 
 function renderTheme() {
   el.themeName.textContent = theme.name;
-  for (const radio of themeRadios) radio.checked = radio.value === theme.id;
+  for (const radio of themeRadios()) radio.checked = radio.value === theme.id;
 }
 
 // Show a theme here. Only repaints colours: the lists aren't rebuilt, so a
-// name being edited stays as it is, and nothing is saved.
+// name being edited stays as it is, and nothing is saved. False when that
+// theme, with those colours, is already showing.
 function showTheme(id) {
-  if (Themes.resolveTheme(id) === theme) return false;
-  theme = Themes.applyTheme(id);
+  const next = Themes.resolveTheme(id);
+  if (next === theme) return false;
+  const same = Themes.sameTheme(next, theme);
+  theme = Themes.applyTheme(next.id);
   renderTheme();
-  drawWheel();
-  return true;
+  if (!same) drawWheel();
+  return !same;
 }
+
+const NOT_KEPT = ' This browser blocks saving, so it lasts until you close the tab.';
 
 // The user's choice: kept on this computer only (not in the workspace, sync
 // or backups), and picked up by this browser's other windows.
 function chooseTheme(id) {
   if (!showTheme(id)) return;
   const saved = Themes.saveTheme(storage, theme.id);
-  el.announce.textContent = saved
-    ? `Theme: ${theme.name}.`
-    : `Theme: ${theme.name}. This browser blocks saving, so it lasts until you close the tab.`;
+  el.themeStatus.textContent = '';
+  el.announce.textContent = `Theme: ${theme.name}.${saved ? '' : NOT_KEPT}`;
 }
 
 function openThemeMenu(open, refocus = false) {
   el.themeMenu.hidden = !open;
   el.themeButton.setAttribute('aria-expanded', String(open));
-  if (open) themeRadios.find((r) => r.checked)?.focus();
+  if (open) themeRadios().find((r) => r.checked)?.focus();
   else if (refocus) el.themeButton.focus();
 }
 
 el.themeButton.addEventListener('click', () => openThemeMenu(el.themeMenu.hidden));
-el.themeMenu.addEventListener('change', (e) => chooseTheme(e.target.value));
+el.themeMenu.addEventListener('change', (e) => {
+  if (e.target.name === 'theme') chooseTheme(e.target.value); // not the file input
+});
 el.theme.addEventListener('keydown', (e) => {
   if (el.themeMenu.hidden) return;
   if (e.key === 'Escape' || (e.key === 'Enter' && e.target.name === 'theme')) {
     e.preventDefault();
     openThemeMenu(false, true);
+  } else if (e.key === 'Delete' && e.target.name === 'theme' && isImported(e.target.value)) {
+    e.preventDefault();
+    deleteTheme(e.target.value, true);
   }
 });
 // Tabbing or clicking away closes the list.
@@ -1645,12 +1702,324 @@ document.addEventListener('pointerdown', (e) => {
   if (!el.theme.contains(e.target)) openThemeMenu(false);
 });
 
-// Another window of this browser changed the theme (key null: storage cleared).
-window.addEventListener('storage', (e) => {
-  if (e.key === Themes.THEME_KEY || e.key === null) showTheme(Themes.loadTheme(storage).id);
+// ---- Imported themes ----
+// Themes read from theme files (format: knowledge/architecture/theme-file-format.md).
+// They live in this browser only, under their own key: never in the
+// workspace, so store(), sync and the backup don't know about them.
+
+// Shown in the picker and read out. The line in the picker is plain text:
+// #announce is the one live region, so nothing is spoken twice, and it also
+// works while the picker is closed (Ctrl+Z).
+function setThemeStatus(message) {
+  el.themeStatus.textContent = message;
+  el.announce.textContent = message;
+}
+
+// Keep a changed list: in this page, and in storage if the browser allows.
+function keepCustomThemes(list) {
+  Themes.setCustomThemes(list);
+  const saved = Themes.saveCustomThemes(storage, list);
+  renderCustomThemes();
+  return saved;
+}
+
+function downloadText(text, fileName) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const link = make('a', { href: url, download: fileName });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+el.themeExport.addEventListener('click', () => {
+  const fileName = Themes.themeFileName(theme);
+  downloadText(Themes.exportThemeFile(theme), fileName);
+  setThemeStatus(`Exported “${theme.name}” as ${fileName}. Change its name and colours, then import it as your own theme.`);
 });
 
-renderTheme();
+// One dialog for everything an import has to say or ask. `buttons` are
+// [value, label, 'primary' | 'focus' | '']; resolves with the chosen value,
+// or '' when it is closed with Escape.
+let themeDialogDone = null;
+
+function askTheme({ title, text, items = [], buttons }) {
+  el.themeDialogTitle.textContent = title;
+  el.themeDialogText.textContent = text;
+  el.themeDialogList.replaceChildren(...items.map((item) => make('li', { textContent: item })));
+  el.themeDialogList.hidden = items.length === 0;
+  el.themeDialogList.scrollTop = 0;
+  el.themeDialogActions.replaceChildren(...buttons.map(([value, label, kind = '']) => {
+    const button = make('button', { value, textContent: label });
+    if (kind.includes('primary')) button.className = 'primary';
+    if (kind.includes('focus')) button.autofocus = true;
+    return button;
+  }));
+  el.themeDialog.returnValue = '';
+  el.themeDialog.showModal();
+  return new Promise((resolve) => { themeDialogDone = resolve; });
+}
+
+el.themeDialog.addEventListener('close', () => {
+  const done = themeDialogDone;
+  themeDialogDone = null;
+  done?.(el.themeDialog.returnValue);
+});
+
+const CLOSE = [['close', 'Close', 'primary focus']];
+
+el.themeImport.addEventListener('click', () => {
+  if (spinning || flying) {
+    setThemeStatus('Wait for the wheel to stop, then import.');
+    return;
+  }
+  el.themeFile.click();
+});
+
+el.themeFile.addEventListener('change', async () => {
+  const file = el.themeFile.files[0];
+  el.themeFile.value = ''; // so choosing the same file again still fires
+  if (!file) return;
+  let text = null;
+  // The size is checked before the file is read, and again by the validator.
+  let problem = Themes.fileTooBig(file.size);
+  if (!problem) {
+    try { text = await file.text(); } catch { problem = 'The file could not be read.'; }
+  }
+  const message = await importTheme(problem ? { ok: false, problems: [problem], notes: [] } : Themes.parseThemeFile(text), file.name);
+  // Back in the picker, on the theme that is now chosen.
+  openThemeMenu(true);
+  if (message) setThemeStatus(message);
+});
+
+// Take a parsed theme file through the questions an import can raise.
+// Nothing is stored until the last answer is in. Returns what to tell the
+// user afterwards.
+async function importTheme(result, fileName) {
+  if (!result.ok) {
+    const n = result.problems.length;
+    await askTheme({
+      title: 'That file can’t be imported',
+      text: `“${fileName}” has ${n === 1 ? 'a problem' : `${n} problems`}. Nothing was imported.`,
+      items: [...result.problems, ...result.notes],
+      buttons: CLOSE,
+    });
+    return 'Nothing was imported.';
+  }
+
+  const notes = [...result.notes];
+  let fields = result.theme;
+  const name = Themes.importName(fields.name);
+  if (name !== fields.name) {
+    notes.push(`“${fields.name}” is the name of a built-in theme, so yours is called “${name}”.`);
+    fields = { ...fields, name };
+  }
+
+  const full = () => Themes.customThemes.length >= Themes.MAX_CUSTOM;
+  const fullDialog = () => askTheme({
+    title: `You have ${Themes.MAX_CUSTOM} imported themes, the most this app keeps`,
+    text: `Delete one under “Your themes” in the theme picker (the ✕ beside it), then import “${fields.name}” again. Nothing was imported.`,
+    buttons: CLOSE,
+  });
+  if (full() && !Themes.findCustomByName(Themes.customThemes, fields.name)) {
+    await fullDialog();
+    return 'Nothing was imported.';
+  }
+
+  const low = Themes.contrastProblems(fields);
+  if (low.length) {
+    const answer = await askTheme({
+      title: 'Some colours may be hard to read',
+      text: `In “${fields.name}”, ${low.length === 1 ? 'one colour pair has' : `${low.length} colour pairs have`} less contrast than the built-in themes keep (WCAG AA). Each line names the two colours, their contrast and what AA needs. You can import it anyway and fix the colours later.`,
+      items: low.map(Themes.contrastText),
+      buttons: [['import', 'Import anyway', 'primary'], ['cancel', 'Cancel', 'focus']],
+    });
+    if (answer !== 'import') return 'Nothing was imported.';
+  }
+
+  // Looked up only now: another window may have changed the list meanwhile.
+  let replaceId = null;
+  const clash = Themes.findCustomByName(Themes.customThemes, fields.name);
+  if (clash) {
+    const other = Themes.freeThemeName(Themes.customThemes, fields.name);
+    const answer = await askTheme(full() ? {
+      title: `You already have a theme called “${clash.name}”`,
+      text: `Replace it with this file? You have ${Themes.MAX_CUSTOM} imported themes, the most this app keeps, so both can’t be kept.`,
+      buttons: [['replace', 'Replace', 'primary'], ['cancel', 'Cancel', 'focus']],
+    } : {
+      title: `You already have a theme called “${clash.name}”`,
+      text: `Replace it with this file, or keep both? Keep both imports this one as “${other}”.`,
+      buttons: [['replace', 'Replace', 'primary'], ['both', 'Keep both'], ['cancel', 'Cancel', 'focus']],
+    });
+    if (answer === 'replace') replaceId = clash.id;
+    else if (answer === 'both') fields = { ...fields, name: Themes.freeThemeName(Themes.customThemes, fields.name) };
+    else return 'Nothing was imported.';
+  }
+
+  let list = Themes.customThemes;
+  let change = replaceId ? Themes.replaceCustomTheme(list, replaceId, fields) : null;
+  // The one to replace was deleted in another window meanwhile: add it instead.
+  if (!change || change.error) change = Themes.addCustomTheme(list, fields, Themes.newCustomId(list, rand));
+  if (change.error) {
+    await fullDialog();
+    return 'Nothing was imported.';
+  }
+  const replaced = replaceId && change.theme.id === replaceId;
+  endThemeUndo(); // an import makes an earlier delete final
+  // The list first, then the choice: another window reads them in that order.
+  const savedList = keepCustomThemes(change.list);
+  showTheme(change.theme.id);
+  const savedChoice = Themes.saveTheme(storage, theme.id);
+  return [
+    `${replaced ? 'Replaced' : 'Imported'} “${theme.name}”. It is now the theme.`,
+    ...notes,
+  ].join(' ') + (savedList && savedChoice ? '' : NOT_KEPT);
+}
+
+// ---- Deleting an imported theme, with Undo ----
+// Same pattern as tickets: the delete is saved at once and other windows
+// follow; for UNDO_MS this window offers Undo (button in the list, or
+// Ctrl+Z). More deletes join the notice and are undone together. The
+// countdown pauses while the pointer or focus is on the notice. Built-in
+// themes have no delete button.
+
+function deleteTheme(id, fromRadio = false) {
+  const { list, removed, index } = Themes.removeCustomTheme(Themes.customThemes, id);
+  if (!removed) return;
+  const wasActive = theme.id === id;
+  const row = [...el.themeCustom.querySelectorAll('.theme-delete')].findIndex((b) => b.dataset.id === id);
+  // Deleting the theme in use falls back to the default. The choice is saved
+  // before the list, so no window ever looks up a theme that is gone.
+  if (wasActive) {
+    Themes.saveTheme(storage, Themes.DEFAULT_THEME);
+    showTheme(Themes.DEFAULT_THEME);
+  }
+  const saved = keepCustomThemes(list);
+
+  if (themeUndo) clearTimeout(themeUndo.timer);
+  themeUndo = { entries: [...(themeUndo?.entries ?? []), { theme: removed, index, wasActive }] };
+  lastDelete = 'theme';
+  armThemeUndo(UNDO_MS);
+  renderThemeUndo();
+  setThemeStatus('');
+  el.announce.textContent = `Deleted theme “${removed.name}”.${wasActive ? ` Theme: ${theme.name}.` : ''} ${UNDO_HINT}${saved ? '' : NOT_KEPT}`;
+  // From the ✕: on to the next theme's ✕. From the Delete key on a radio:
+  // focus is already on the chosen theme's radio.
+  if (fromRadio) return;
+  const buttons = el.themeCustom.querySelectorAll('.theme-delete');
+  (buttons[Math.min(row, buttons.length - 1)] ?? el.themeUndoBtn).focus();
+}
+
+function armThemeUndo(ms) {
+  clearTimeout(themeUndo.timer);
+  themeUndo.paused = false;
+  themeUndo.left = ms;
+  themeUndo.deadline = Date.now() + ms;
+  themeUndo.timer = setTimeout(() => endThemeUndo(), ms);
+}
+
+function pauseThemeUndo() {
+  if (!themeUndo || themeUndo.paused) return;
+  clearTimeout(themeUndo.timer);
+  themeUndo.left = Math.max(0, themeUndo.deadline - Date.now());
+  themeUndo.paused = true;
+}
+
+function resumeThemeUndo() {
+  if (!themeUndo || !themeUndo.paused) return;
+  if (el.themeUndo.matches(':hover') || el.themeUndo.contains(document.activeElement)) return;
+  armThemeUndo(Math.max(themeUndo.left, 3000)); // a moment to read it again
+}
+
+function endThemeUndo() {
+  if (!themeUndo) return;
+  clearTimeout(themeUndo.timer);
+  const hadFocus = el.themeUndo.contains(document.activeElement);
+  themeUndo = null;
+  renderThemeUndo();
+  if (hadFocus) el.themeImport.focus();
+}
+
+function renderThemeUndo() {
+  el.themeUndo.hidden = !themeUndo;
+  if (!themeUndo) return;
+  const n = themeUndo.entries.length;
+  el.themeUndoText.textContent = n === 1 ? `Deleted theme “${themeUndo.entries[0].theme.name}”.` : `${n} themes deleted.`;
+}
+
+function doThemeUndo() {
+  if (!themeUndo) return;
+  const { entries } = themeUndo;
+  clearTimeout(themeUndo.timer);
+  themeUndo = null;
+  let list = Themes.customThemes;
+  const back = [];
+  let full = false;
+  for (const entry of [...entries].reverse()) {
+    const r = Themes.restoreCustomTheme(list, entry.theme, entry.index);
+    if (r.error === 'full') full = true;
+    if (r.error) continue;
+    list = r.list;
+    back.push(entry);
+  }
+  const savedList = keepCustomThemes(list);
+  renderThemeUndo();
+  // It was the theme in use, and nothing else was chosen since: use it again.
+  const again = back.find((entry) => entry.wasActive);
+  let savedChoice = true;
+  if (again && theme.id === Themes.DEFAULT_THEME) {
+    showTheme(again.theme.id);
+    savedChoice = Themes.saveTheme(storage, theme.id);
+  }
+  const names = back.map((entry) => `“${entry.theme.name}”`).reverse().join(', ');
+  setThemeStatus(!back.length
+    ? (full ? `Couldn’t undo: you already have ${Themes.MAX_CUSTOM} imported themes.` : 'Nothing to undo: that theme is already back.')
+    : `Undone: ${back.length === 1 ? `theme ${names} is` : `themes ${names} are`} back.${again && theme.id === again.theme.id ? ` Theme: ${theme.name}.` : ''}`
+      + (full ? ` Not all fitted: ${Themes.MAX_CUSTOM} imported themes is the most.` : '')
+      + (savedList && savedChoice ? '' : NOT_KEPT));
+  (themeRadio(back[0]?.theme.id) ?? themeRadios().find((r) => r.checked) ?? el.themeButton).focus();
+}
+
+el.themeCustom.addEventListener('click', (e) => {
+  const btn = e.target.closest('.theme-delete');
+  if (btn) deleteTheme(btn.dataset.id);
+});
+el.themeUndoBtn.addEventListener('click', doThemeUndo);
+el.themeUndo.addEventListener('pointerenter', pauseThemeUndo);
+el.themeUndo.addEventListener('pointerleave', () => setTimeout(resumeThemeUndo, 0));
+el.themeUndo.addEventListener('focusin', pauseThemeUndo);
+el.themeUndo.addEventListener('focusout', () => setTimeout(resumeThemeUndo, 0));
+
+// Ctrl+Z / ⌘Z, when a theme was the last thing deleted. The picker's radio
+// buttons are inputs too, but nothing is typed into them.
+document.addEventListener('keydown', (e) => {
+  if (!themeUndo || e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+  if (e.defaultPrevented || (undo && lastDelete === 'tickets')) return;
+  if (e.target.closest?.('input:not([type="radio"]), textarea, select, [contenteditable="true"]')) return;
+  if (document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  doThemeUndo();
+});
+
+// Another window of this browser chose a theme, or imported, replaced or
+// deleted one (key null: storage cleared). Take its list, then show the
+// chosen theme: repainted only if its colours changed or it is gone. Nothing
+// is written here, so nothing can bounce back, and render() isn't called,
+// so a name being edited keeps its text and focus.
+window.addEventListener('storage', (e) => {
+  if (e.key !== Themes.THEME_KEY && e.key !== Themes.CUSTOM_KEY && e.key !== null) return;
+  if (e.key !== Themes.THEME_KEY) {
+    const fresh = Themes.loadCustomThemes(storage);
+    const old = Themes.customThemes;
+    if (fresh.length !== old.length || fresh.some((t, i) => !Themes.sameTheme(t, old[i]))) {
+      Themes.setCustomThemes(fresh);
+      renderCustomThemes();
+    }
+  }
+  showTheme(Themes.loadTheme(storage).id);
+});
+
+renderCustomThemes();
 
 // In the Chrome extension the page runs in the side panel; offer the big
 // wheel in a tab. Tabs opened from here carry ?view=tab and skip the link.

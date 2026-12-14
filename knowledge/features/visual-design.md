@@ -1,14 +1,15 @@
 ---
 type: Design Guide
 title: Visual design
-description: The fairground look, the seven colour themes and their tokens, the theme picker, type, layout breakpoints, and the contrast and motion rules for the spinwheel UI.
+description: The fairground look, the seven built-in colour themes and their tokens, imported themes, the theme picker with import, export and delete, type, layout breakpoints, and the contrast and motion rules for the spinwheel UI.
 tags: [design, css, themes, accessibility]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-12-10T21:30:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-12T23:20:00Z }
 sources:
   - { id: design, resource: ../../docs/superpowers/specs/2026-11-21-spinwheel-design.md, title: Original design spec }
   - { id: css, resource: ../../style.css, title: style.css }
   - { id: themes, resource: ../../themes.js, title: themes.js }
   - { id: session, resource: "session project-spinwheel-8 (2026-12-10)", title: Theme picker session }
+  - { id: files-session, resource: "session project-spinwheel-9 (2026-12-13)", title: Theme import and export session }
 ---
 
 # Concept
@@ -20,9 +21,11 @@ That holds in every theme: tickets, the swipe card and dialogs are a light
 
 # Themes (2026-12-10)
 
-A theme is a **colour palette**, not a light/dark switch. All seven are
-dark. They live in `themes.js` as one object each; nothing else holds a
-colour.[^themes]
+A theme is a **colour palette**, not a light/dark switch. The seven
+built-in ones are all dark. They live in `themes.js` as one object each;
+nothing else holds a colour.[^themes] Since 2026-12-13 a user can add
+their own from a [theme file](/architecture/theme-file-format.md); see
+Imported themes below.
 
 | Id | Name | Colours from |
 |---|---|---|
@@ -93,6 +96,12 @@ glow is accent at 80 %, the empty wheel's dashes muted at 22 %.
 3. Run the headless contrast audit and the picker checks
    ([browser checks](/workflows/browser-checks.md)), and look at a contact sheet.
 
+4. If you add or rename a **token**, that changes the
+   [theme file format](/architecture/theme-file-format.md#versioning): bump
+   its version, derive the token for version-1 files, and update the
+   format doc, the schema, the example and the README table together (the
+   tests fail until schema, example and `TOKENS` agree again).
+
 Nothing else changes: the picker, the canvas and the CSS read the registry.
 
 Rules of thumb found on the way: the ink must reach 4.5:1 on every paint
@@ -108,6 +117,24 @@ snow, Gruvbox light1, …) and the ink its darkest background. A dark
 "surface" card would be closer to how those palettes are used in editors,
 but tickets would blend into the panels and stop reading as tickets.
 
+# Imported themes (2026-12-13)[^files-session]
+
+Step 1 of custom themes: themes come in and go out as **files**. There is
+no in-app editor yet ([roadmap](/roadmap.md)).
+
+- Format, rules, messages and the contrast pairs:
+  [theme file format](/architecture/theme-file-format.md).
+- An imported theme is the same flat object as a built-in one, plus
+  `custom: true` and an id `custom-xxxxxxxx`; the picker, `cssVars`, the
+  canvas and the head script treat both alike. `resolveTheme` looks in the
+  built-ins first, so a stored theme can't shadow one.
+- At most **20** (`MAX_CUSTOM`). Kept per computer under
+  `spinwheel:custom-themes`; see [storage](/architecture/storage.md).
+- They are **not** held to AA by a test, so import runs the same
+  `contrastPairs` and shows what falls short (Import anyway / Cancel).
+- All the logic is in `themes.js`, not `logic.js`: the head script has to
+  re-validate stored themes before first paint and can't import a module.
+
 # Theme picker
 
 In the masthead: a pill button "THEME ▮▮▮▮▮ name ▾" (five of the theme's
@@ -116,7 +143,10 @@ beside the title; below that (the 360 px side panel) it is its own row
 under the tagline, left aligned, above the "Open in full tab" link.
 
 - The button (`aria-expanded`, `aria-controls`) opens a `<fieldset>` of
-  seven **radio buttons**, each row with its swatches. Radios give arrow
+  **radio buttons**: the seven built-ins, then a group "Your themes"
+  (`role="group"`, hidden while empty) with one row per imported theme.
+  Each row has its swatches; all radios share one name, so the arrow keys
+  run through both groups. Radios give arrow
   keys, "checked" and "3 of 7" to screen readers for free; the choice is
   also announced in `#announce` ("Theme: Nord.").
 - Choosing applies at once (arrow keys too), no reload, no confirm. The
@@ -129,6 +159,26 @@ under the tagline, left aligned, above the "Open in full tab" link.
   Extension pages forbid inline scripts (MV3), so it must be a file. Until
   `app.js` fills in the name, CSS shows it from `--theme-name`.
 - No colour transition anywhere, with or without reduced motion.
+- Below the rows: **Import theme…** and **Export theme** (the chosen
+  theme, built-in or imported), then a status line (plain text; the
+  same words go to `#announce`, the one live region, so nothing is spoken
+  twice and Ctrl+Z is announced with the list closed). Tab goes from the chosen radio to the ✕ buttons
+  after it, then Import, Export, and out (which closes the list).
+- An imported row has a **✕** ("Delete theme *name*"); Delete on its radio
+  does the same. Deleting is saved at once and shows an **Undo** notice
+  inside the list for 10 s (button or Ctrl+Z; pauses on hover and focus;
+  more deletes join it), the same pattern as tickets. Deleting the theme
+  in use falls back to Ticket Booth; Undo selects it again if nothing else
+  was chosen meanwhile. Ctrl+Z undoes whichever delete (ticket or theme)
+  came last, one per press.
+- The rows scroll (`.theme-list`, at most 32 rem or 60 vh) so the tools
+  stay in view with 27 rows.
+- Import questions use one dialog, `#theme-dialog` (`askTheme` in
+  `app.js`): problems of an invalid file, pairs below AA, Replace / Keep
+  both, the cap. Its list is focusable so the keyboard can scroll it, and
+  every variant says what a theme file is, that Export gives a template,
+  and links to "Make your own theme" in the README on GitHub. Import is
+  refused while the wheel spins.
 
 Storage and other windows: see [storage](/architecture/storage.md).
 
@@ -182,3 +232,4 @@ AA. Each change is the smallest that reaches it:
 [^css]: style.css
 [^themes]: themes.js
 [^session]: Theme picker session
+[^files-session]: Theme import and export session

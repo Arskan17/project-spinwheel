@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Project spinwheel theme file",
+  "description": "A colour theme for Project spinwheel: a name, 19 colours and 6 wheel-slice colours. Export a theme in the app to get a complete file. Rules and every validation message: knowledge/architecture/theme-file-format.md.",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "name",
+    "colors",
+    "paints"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional. Lets an editor check this file against the schema. The app ignores it."
+    },
+    "format": {
+      "const": "spinwheel-theme",
+      "description": "Always \"spinwheel-theme\"."
+    },
+    "version": {
+      "const": 1,
+      "description": "The format version. Always 1."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*[^\\s\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029][^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$",
+      "description": "The name shown in the theme picker: 1 to 40 characters, no line breaks or tabs."
+    },
+    "colors": {
+      "type": "object",
+      "description": "The 19 colours. All are required.",
+      "required": [
+        "page",
+        "glow",
+        "panel",
+        "panelRaised",
+        "text",
+        "muted",
+        "faint",
+        "accent",
+        "card",
+        "ink",
+        "field",
+        "ticketField",
+        "error",
+        "cardError",
+        "stampYes",
+        "stampNo",
+        "shadow",
+        "backdrop",
+        "bulbOff"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "$ref": "#/$defs/colour",
+          "description": "Page background. Also the lines between wheel slices, the punched hole in a done ticket and the browser toolbar colour."
+        },
+        "glow": {
+          "$ref": "#/$defs/colour",
+          "description": "Soft light at the top of the page. Close to page, a little lighter."
+        },
+        "panel": {
+          "$ref": "#/$defs/colour",
+          "description": "Text boxes, pills, the wheel frame and the theme list."
+        },
+        "panelRaised": {
+          "$ref": "#/$defs/colour",
+          "description": "A panel under the mouse, the Undo notice and the empty wheel."
+        },
+        "text": {
+          "$ref": "#/$defs/colour",
+          "description": "Normal text on the page."
+        },
+        "muted": {
+          "$ref": "#/$defs/colour",
+          "description": "Secondary text on the page. Lines and dashed borders are mixed from it."
+        },
+        "faint": {
+          "$ref": "#/$defs/colour",
+          "description": "Hint text and greyed-out buttons: the dimmest text, still readable."
+        },
+        "accent": {
+          "$ref": "#/$defs/colour",
+          "description": "The one bright colour: pointer, lit bulbs, hub, focus ring, main buttons, the active section."
+        },
+        "card": {
+          "$ref": "#/$defs/colour",
+          "description": "The paper: tickets, the swipe card, dialogs and the pegs on the wheel. Light."
+        },
+        "ink": {
+          "$ref": "#/$defs/colour",
+          "description": "Text on the card, on the accent and on the wheel slices. Dark."
+        },
+        "field": {
+          "$ref": "#/$defs/colour",
+          "description": "Text boxes inside dialogs."
+        },
+        "ticketField": {
+          "$ref": "#/$defs/colour",
+          "description": "The text box for renaming a ticket."
+        },
+        "error": {
+          "$ref": "#/$defs/colour",
+          "description": "Border of a text box with a mistake, on the page."
+        },
+        "cardError": {
+          "$ref": "#/$defs/colour",
+          "description": "Error text on the card. A dark red."
+        },
+        "stampYes": {
+          "$ref": "#/$defs/colour",
+          "description": "The \"Yes!\" stamp on the swipe card."
+        },
+        "stampNo": {
+          "$ref": "#/$defs/colour",
+          "description": "The \"Nope\" stamp on the swipe card."
+        },
+        "shadow": {
+          "$ref": "#/$defs/colour",
+          "description": "Drop shadows. Darker than page."
+        },
+        "backdrop": {
+          "$ref": "#/$defs/colour",
+          "description": "The dimmed page behind an open dialog."
+        },
+        "bulbOff": {
+          "$ref": "#/$defs/colour",
+          "description": "An unlit bulb on the wheel frame."
+        }
+      }
+    },
+    "paints": {
+      "type": "array",
+      "description": "The 6 wheel-slice colours, in order. The ink colour is written on each, so keep them light enough.",
+      "minItems": 6,
+      "maxItems": 6,
+      "items": {
+        "$ref": "#/$defs/colour"
+      }
+    }
+  },
+  "$defs": {
+    "colour": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "description": "A colour as # and six hex digits, like #FFD166. No short form, no alpha, no names."
+    }
+  }
+}

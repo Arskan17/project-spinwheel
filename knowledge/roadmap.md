@@ -3,10 +3,11 @@ type: Roadmap
 title: Roadmap
 description: Future work the owner has named or deferred, with the reasons and tradeoffs already known.
 tags: [roadmap, future]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-12-10T21:30:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-12T23:20:00Z }
 sources:
   - { id: owner, resource: "owner follow-ups in session project-spinwheel-7 (2026-12-04 and 2026-12-05)", title: Owner follow-ups }
   - { id: themes, resource: "owner brief in session project-spinwheel-8 (2026-12-10)", title: Theme picker brief }
+  - { id: files, resource: "owner brief in session project-spinwheel-9 (2026-12-12)", title: Theme import and export brief }
 ---
 
 Nothing here is scheduled; it records what's known so it isn't rediscovered.
@@ -38,6 +39,32 @@ extension can look different on each computer.[^themes] If the mode ever
 moves into synced storage, decide the theme at the same time. See
 [storage](/architecture/storage.md).
 
+# Custom themes: what step 1 left out
+
+Step 1 (2026-12-13) is import and export of
+[theme files](/architecture/theme-file-format.md). Deliberately not in it:[^files]
+
+- **An in-app theme editor.** Idea on the table: ask for about 8 colours
+  (page, panel, text, accent, card, ink and a couple of paints) and derive
+  the other tokens, with the contrast pairs checked live. Until then a
+  theme is made by exporting one and editing the file.
+- **Imported themes in the workspace backup and in sync.** They live per
+  computer in `spinwheel:custom-themes`. Putting them in a backup changes
+  the [backup format](/architecture/backup-format.md); putting them in
+  `chrome.storage.sync` costs entries from the 512 that cap the sections
+  (20 stored themes are about 10 KB, over the 8 KB per-entry limit, so it
+  would be one entry per theme: up to 20 more, where 7 full sections
+  already need 455 of the 512). Decide together with "Theme in sync" above: a synced choice of
+  an unsynced imported theme would point at nothing on the other computer.
+- **Importing Base16 scheme files** (16 colours, `base00`–`base0F`, YAML
+  or JSON). Needs a mapping from 16 slots to the 19 tokens and 6 paints,
+  and Base16 palettes rarely have a light "paper" plus a dark enough ink,
+  so the contrast warning would fire often.
+
+Also open: more than 20 imported themes; exporting all of them at once;
+renaming an imported theme in the app (today: edit the file, import,
+Replace).
+
 # Light theme variants
 
 The first seven themes are all dark (2026-12-10). Light variants were
@@ -59,3 +86,4 @@ as an unlisted Web Store item may help; see the Brave risk in
 
 [^owner]: Owner follow-ups
 [^themes]: Theme picker brief
+[^files]: Theme import and export brief

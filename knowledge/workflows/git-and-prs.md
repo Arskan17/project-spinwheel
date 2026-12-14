@@ -3,7 +3,7 @@ type: Playbook
 title: Git and PRs
 description: Branch naming, commit style and PR history for the spinwheel repo, including the stacked-PR mistake to avoid.
 tags: [workflow, git, github]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-12-10T21:30:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-12T23:25:00Z }
 sources:
   - { id: gh, resource: "https://github.com/Arskan17/project-spinwheel/pulls?q=is%3Apr", title: Pull requests }
 ---
@@ -32,7 +32,8 @@ sources:
 | #8 | ao/project-spinwheel-6/edit-items | [Editing names](/features/editing-names.md) in place | 2026-12-01 09:53 |
 | #9 | ao/project-spinwheel-7/extension-sync | 32-item cap, [extension sync](/features/chrome-sync.md), 7-section cap, import dialogs | 2026-12-06 04:51 |
 | #10 | ao/project-spinwheel-7/clear-done | Clear done, per-ticket ✕ and a 10 s Undo ([tickets](/features/spin-and-swipe.md)) | 2026-12-06 23:34 |
-| #11 | ao/theme-picker/theme-picker | [Colour themes](/features/visual-design.md) and the theme picker | open |
+| #11 | ao/theme-picker/theme-picker | [Colour themes](/features/visual-design.md) and the theme picker | 2026-12-11 22:55 |
+| #12 | ao/theme-import-export/theme-files | [Theme files](/architecture/theme-file-format.md): import, export and delete of themes | open |
 
 # Lesson: stacked PRs
 

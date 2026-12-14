@@ -3,7 +3,7 @@ type: Feature
 title: Chrome extension
 description: The same files load as a Manifest V3 Chrome extension that opens the spinwheel in the side panel.
 tags: [feature, chrome, extension]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-12-10T21:30:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-12T23:20:00Z }
 sources:
   - { id: manifest, resource: ../../manifest.json, title: manifest.json }
   - { id: readme, resource: ../../README.md, title: README }
@@ -13,7 +13,8 @@ sources:
 
 - `manifest.json`: MV3, Chrome 122+ (116 until 2026-12-10; themed dialog
   backdrops need 122), `side_panel.default_path: index.html`,
-  permissions `sidePanel` and `storage` (for sync), version 1.2.0, and a
+  permissions `sidePanel` and `storage` (for sync), version 1.3.0 (1.2.0 until
+  2026-12-13; theme import and export), and a
   `key` that pins the ID to `eenecdadhengejemgbbkajeogdehcfbo` (since
   2026-12-04, see [extension sync](/features/chrome-sync.md)).[^manifest]
 - `background.js`: clicking the toolbar icon opens the side panel
@@ -22,6 +23,11 @@ sources:
   full tab ↗** link appears; the tab opens `index.html?view=tab`.
 - Panel and tab share localStorage and stay in step via the `storage` event
   and `chrome.storage.onChanged`.
+- Theme import and export (2026-12-13) use a hidden file input and a
+  download link, like the backup, and need no new permission. Imported
+  themes are in the extension's own localStorage, not in sync. Checked
+  under the MV3 page policy on the web server; the real side panel is a
+  manual check.
 - Owner uses **Brave**: `brave://extensions`, same Load unpacked. If the
   side panel doesn't open, use
   `chrome-extension://eenecdadhengejemgbbkajeogdehcfbo/index.html?view=tab`.
